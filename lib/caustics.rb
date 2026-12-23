@@ -264,12 +264,13 @@ module Caustics
         direction.dot(hit.normal).positive? ? [Ray.new(hit.point, direction), @color] : nil
       when :dielectric
         ratio = hit.front_face ? 1.0 / @index : @index
-        cosine = [-ray.direction.normalize.dot(hit.normal), 1.0].min
+        incoming = ray.direction.normalize
+        cosine = [-incoming.dot(hit.normal), 1.0].min
         sine = Math.sqrt(1.0 - cosine * cosine)
         cannot_refract = ratio * sine > 1
         reflectance = ((1 - ratio) / (1 + ratio))**2
         reflectance += (1 - reflectance) * (1 - cosine)**5
-        direction = cannot_refract || reflectance > rng.rand ? ray.direction.reflect(hit.normal) : ray.direction.refract(hit.normal, ratio)
+        direction = cannot_refract || reflectance > rng.rand ? incoming.reflect(hit.normal) : incoming.refract(hit.normal, ratio)
         [Ray.new(hit.point, direction), Vec3.new(1, 1, 1)]
       else nil
       end

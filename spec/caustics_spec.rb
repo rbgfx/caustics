@@ -57,6 +57,30 @@ RSpec.describe Caustics do
     expect(hit.front_face).to be(false)
   end
 
+  it "refracts by Snell's law whatever the ray length" do
+    normal = Caustics::Vec3.new(0, 0, 1)
+    material = Caustics::Material.new(index: 1.5, kind: :dielectric)
+    hit = Caustics::Hit.new(point: Caustics::Vec3.new, normal: normal, t: 1, front_face: true, material: material)
+    sines = [1, 10].map do |length|
+      ray = Caustics::Ray.new(Caustics::Vec3.new, Caustics::Vec3.new(0.6, 0, -0.8) * length)
+      material.scatter(ray, hit, instance_double(Caustics::Rng, rand: 0.99)).first.direction.normalize.x
+    end
+
+    expect(sines).to all(be_within(1e-12).of(0.4))
+  end
+
+  it "passes light through a glass sphere with a matching refractive index" do
+    build = lambda do |glass|
+      Caustics::Scene.build do
+        camera from: [0, 0, 3], to: [0, 0, 0], fov: 5, aspect: 1
+        sphere center: [0, 0, 0], radius: 0.5, material: dielectric(1.0) if glass
+      end
+    end
+    clear, glass = [false, true].map { |value| Caustics.render(build.call(value), width: 8, height: 8, spp: 1, max_depth: 8).bytes.bytes }
+
+    expect(glass.zip(clear).map { |left, right| (left - right).abs }.max).to be <= 1
+  end
+
   it "matches linear sphere hits through the BVH" do
     scene = Caustics::Scene.new
     scene.sphere center: [0, 0, 0], radius: 0.5, material: Caustics::Material.new

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Fix rays that start inside a sphere, which missed its far side, so glass spheres now refract correctly. Rendered images that contain dielectric spheres will change.
+- Refract by the ray direction alone. Refraction previously depended on the camera focus distance, so rendered images that contain dielectric materials will change.
 
 ## [0.2.1] - 2026-09-26
 
