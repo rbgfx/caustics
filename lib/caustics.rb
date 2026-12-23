@@ -143,9 +143,9 @@ module Caustics
       half_b = offset.dot(ray.direction)
       discriminant = half_b * half_b - ray.direction.dot(ray.direction) * (offset.dot(offset) - @radius * @radius)
       return unless discriminant >= 0
-      root = Math.sqrt(discriminant)
-      root = (-half_b - root) / ray.direction.dot(ray.direction)
-      root = (-half_b + root) / ray.direction.dot(ray.direction) unless root.between?(minimum, maximum)
+      offset_root = Math.sqrt(discriminant)
+      root = (-half_b - offset_root) / ray.direction.dot(ray.direction)
+      root = (-half_b + offset_root) / ray.direction.dot(ray.direction) unless root.between?(minimum, maximum)
       return unless root.between?(minimum, maximum)
 
       point = ray.at(root)

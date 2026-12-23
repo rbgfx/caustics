@@ -47,6 +47,16 @@ RSpec.describe Caustics do
     expect(hit.t).to eq(2.0)
   end
 
+  it "hits the far side of a sphere from inside it" do
+    sphere = Caustics::Sphere.new(center: Caustics::Vec3.new, radius: 2, material: Caustics::Material.new)
+    hit = sphere.hit(Caustics::Ray.new(Caustics::Vec3.new(0, 0, 1), Caustics::Vec3.new(0, 0, -2)), 0.001, Float::INFINITY)
+
+    expect(hit.t).to eq(1.5)
+    expect(hit.point.to_a).to eq([0.0, 0.0, -2.0])
+    expect(hit.normal.to_a).to eq([0.0, 0.0, 1.0])
+    expect(hit.front_face).to be(false)
+  end
+
   it "matches linear sphere hits through the BVH" do
     scene = Caustics::Scene.new
     scene.sphere center: [0, 0, 0], radius: 0.5, material: Caustics::Material.new

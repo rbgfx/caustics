@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix rays that start inside a sphere, which missed its far side, so glass spheres now refract correctly. Rendered images that contain dielectric spheres will change.
+
 ## [0.2.1] - 2026-09-26
 
 - Reject non-finite camera, material, and texture settings before rendering.
