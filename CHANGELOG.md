@@ -14,6 +14,7 @@
 - Run the command line tool with YJIT on Ruby 3.3 and later, which more than halves render times.
 - Follow the image proportions when the camera has no `aspect`. Images that are not 16:9 were stretched, so they will change.
 - Apply the output gamma in the `:rlsl_c` and `:metal` engines. Their images were darker than those of the Ruby engine.
+- Report a Metaco version that is too old for the `:metal` engine instead of failing with `NoMethodError`.
 - Show image textures in their own colors. They were rendered too bright, so images that use them will change.
 - Add `--help` and `--version` to the command line, and report wrong arguments without a backtrace.
 - Reject an unknown output format or a missing output directory before rendering instead of after it.

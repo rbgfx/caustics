@@ -353,6 +353,13 @@ RSpec.describe Caustics do
     means.transpose.each { |ruby, shader| expect(shader).to be_within(5).of(ruby) }
   end
 
+  it "asks for a newer Metaco when it cannot read pixels" do
+    stub_const("Metaco", Module.new)
+    allow(Caustics::Engines::Metal).to receive(:require)
+    expect { Caustics.render(Caustics::Scene.new, width: 1, height: 1, engine: :metal) }
+      .to raise_error(Caustics::UnsupportedError, /Metaco 0\.3\.0/)
+  end
+
   it "produces deterministic Perlin noise textures" do
     point = Caustics::Vec3.new(0.25, 0.5, 0.75)
     first = Caustics::NoiseTexture.new(seed: 7).value(point).to_a

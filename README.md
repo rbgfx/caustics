@@ -48,7 +48,7 @@ gem install caustics
 
 - Ruby 3.1 or newer.
 - The `:rlsl_c` engine requires [RLSL](https://github.com/rbgfx/rlsl) 1.0.1 or newer.
-- The `:metal` engine requires RLSL, [Metaco](https://github.com/rbgfx/metaco), and macOS with a Metal-capable device.
+- The `:metal` engine requires RLSL, [Metaco](https://github.com/rbgfx/metaco) 0.3.0 or newer, and macOS with a Metal-capable device.
 
 ## Quick Start
 

@@ -895,6 +895,8 @@ module Caustics
         begin
           require "metaco"
           require "rlsl"
+          raise UnsupportedError, "the :metal engine requires Metaco 0.3.0 or newer" unless Metaco.respond_to?(:read_pixels)
+
           Metaco.init
           handle = Metaco.window_create(width, height, "Caustics")
           raise UnsupportedError, "Metal is not available" unless Metaco.metal_compute_available?(handle)
