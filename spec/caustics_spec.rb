@@ -293,6 +293,18 @@ RSpec.describe Caustics do
     ).last.to_a).to eq([1.0, 0.0, 0.0])
   end
 
+  it "shows image textures in their own colors under white light" do
+    image = Tessel::Image.new(1, 1)
+    image[0, 0] = [200, 128, 40, 255]
+    scene = Caustics::Scene.build do
+      camera from: [0, 0, 3], to: [0, 0, 0], fov: 20
+      sphere center: [0, 0, 0], radius: 100, material: diffuse_light([1, 1, 1])
+      quad a: [-2, -2, 0], b: [2, -2, 0], c: [2, 2, 0], d: [-2, 2, 0], material: lambertian(Caustics::ImageTexture.new(image: image))
+    end
+
+    expect(Caustics.render(scene, width: 1, height: 1, spp: 1)[0, 0]).to eq([200, 128, 40, 255])
+  end
+
   it "produces deterministic Perlin noise textures" do
     point = Caustics::Vec3.new(0.25, 0.5, 0.75)
     first = Caustics::NoiseTexture.new(seed: 7).value(point).to_a

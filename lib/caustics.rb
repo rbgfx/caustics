@@ -535,8 +535,13 @@ module Caustics
       u = (point.x * @scale).floor % @image.width
       v = (point.z * @scale).floor % @image.height
       red, green, blue, = @image[u, v]
-      Vec3.new(red / 255.0, green / 255.0, blue / 255.0)
+      Vec3.new(decode(red), decode(green), decode(blue))
     end
+
+    private
+
+    # Undoes the square root that the renderer applies to its output.
+    def decode(byte) = (byte / 255.0)**2
   end
 
   class Rng
