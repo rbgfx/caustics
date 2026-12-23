@@ -6,6 +6,7 @@
 - Refract by the ray direction alone. Refraction previously depended on the camera focus distance, so rendered images that contain dielectric materials will change.
 - Keep bounced rays inside a sphere that encloses the camera in the RLSL and Metal engines, as the Ruby engine does.
 - Round accumulated samples instead of truncating them, so previews and progress GIFs no longer lose a color level.
+- Reject non-finite camera vectors, object positions, and colors when the scene is built instead of failing during rendering.
 
 ## [0.2.1] - 2026-09-26
 

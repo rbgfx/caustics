@@ -112,6 +112,22 @@ RSpec.describe Caustics do
     end
   end
 
+  it "rejects non-finite positions and colors when the scene is built" do
+    scene = Caustics::Scene.new
+    material = scene.lambertian
+    [Float::NAN, Float::INFINITY].each do |value|
+      bad = [value, 0, 0]
+      expect { scene.sphere(center: bad, radius: 1, material: material) }.to raise_error(ArgumentError, /center/)
+      expect { scene.plane(point: bad, normal: [0, 1, 0], material: material) }.to raise_error(ArgumentError, /plane/)
+      expect { scene.plane(point: [0, 0, 0], normal: bad, material: material) }.to raise_error(ArgumentError, /plane/)
+      expect { scene.triangle(a: bad, b: [0, 1, 0], c: [0, 0, 1], material: material) }.to raise_error(ArgumentError, /vertices/)
+      expect { scene.lambertian(bad) }.to raise_error(ArgumentError, /color/)
+      expect { scene.diffuse_light(bad) }.to raise_error(ArgumentError, /emission/)
+      %i[from to up].each { |name| expect { scene.camera(name => bad) }.to raise_error(ArgumentError, /camera/) }
+    end
+    expect(scene.objects).to be_empty
+  end
+
   it "rejects invalid camera bases" do
     expect { Caustics::Camera.new(from: [0, 0, 0], to: [0, 0, 0]) }
       .to raise_error(ArgumentError, /target must differ/)

@@ -21,6 +21,7 @@ module Caustics
     def length = Math.sqrt(dot(self))
     def normalize = length.zero? ? self : self / length
     def near_zero? = [x, y, z].all? { |value| value.abs < 1e-8 }
+    def finite? = x.finite? && y.finite? && z.finite?
     def to_a = [x, y, z]
     def self.random(rng, min: 0.0, max: 1.0) = new(rng.rand(min...max), rng.rand(min...max), rng.rand(min...max))
     def self.random_unit(rng)
@@ -135,6 +136,7 @@ module Caustics
     attr_reader :center, :radius, :material
     def initialize(center:, radius:, material:)
       @center, @radius, @material = center, radius.to_f, material
+      raise ArgumentError, "sphere center must be finite" unless @center.finite?
       raise ArgumentError, "sphere radius must be positive and finite" unless @radius.finite? && @radius.positive?
     end
 
@@ -164,6 +166,7 @@ module Caustics
     attr_reader :point, :normal, :material
 
     def initialize(point:, normal:, material:)
+      raise ArgumentError, "plane point and normal must be finite" unless point.finite? && normal.finite?
       @point, @normal, @material = point, normal.normalize, material
       raise ArgumentError, "plane normal must not be zero" if @normal.near_zero?
     end
@@ -186,6 +189,7 @@ module Caustics
 
     def initialize(a:, b:, c:, material:)
       @a, @b, @c, @material = a, b, c, material
+      raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if edge1.cross(edge2).near_zero?
     end
 
@@ -249,6 +253,7 @@ module Caustics
       raise ArgumentError, "refractive index must be positive and finite" unless @index.finite? && @index.positive?
       fuzz = Float(fuzz)
       raise ArgumentError, "material fuzz must be finite" unless fuzz.finite?
+      raise ArgumentError, "material color and emission must be finite" unless emission.finite? && (color.respond_to?(:value) || color.finite?)
       @color, @fuzz, @emission, @kind = color, fuzz.clamp(0, 1), emission, kind
     end
     attr_reader :color, :emission, :index, :kind
@@ -281,6 +286,7 @@ module Caustics
     attr_reader :origin, :horizontal, :vertical, :lower_left
     def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: 16.0 / 9, aperture: 0, focus_distance: 10)
       @origin = vec(from)
+      raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up].all? { |value| vec(value).finite? }
       fov, aspect, aperture, focus_distance = [fov, aspect, aperture, focus_distance].map { |value| Float(value) }
       raise ArgumentError, "camera fov must be between 0 and 180 degrees" unless fov.positive? && fov < 180
       raise ArgumentError, "camera aspect must be finite and positive" unless aspect.finite? && aspect.positive?
