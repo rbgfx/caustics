@@ -216,4 +216,11 @@ RSpec.describe Caustics do
     expect(accumulator.samples).to eq(1)
     expect { accumulator.add(Tessel::Image.new(2, 1)) }.to raise_error(ArgumentError, /dimensions/)
   end
+
+  it "keeps every byte value when identical frames accumulate" do
+    image = Tessel::Image.from_rgba(256, 1, (0..255).flat_map { |value| [value, value, value, 255] }.pack("C*"))
+    accumulator = Caustics::Accumulator.new(256, 1)
+
+    7.times { expect(accumulator.add(image).bytes).to eq(image.bytes) }
+  end
 end
