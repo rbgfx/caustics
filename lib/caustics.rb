@@ -38,6 +38,14 @@ module Caustics
         return new(x * scale, y * scale, z * scale)
       end
     end
+    # Turns two numbers between 0 and 1 into a point of the unit sphere. Unlike random_unit, it
+    # always takes the same amount of numbers, so a Sampler can spread them evenly.
+    def self.on_sphere(first, second)
+      z = 1 - 2 * first
+      turn = 2 * Math::PI * second
+      radius = Math.sqrt(1 - z * z)
+      new(radius * Math.cos(turn), radius * Math.sin(turn), z)
+    end
     def reflect(normal) = self - normal * 2 * dot(normal)
     def refract(normal, ratio)
       cos_theta = [-self.dot(normal), 1.0].min
@@ -50,10 +58,10 @@ module Caustics
   Ray = Struct.new(:origin, :direction) do
     def at(distance) = origin + direction * distance
   end
-  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv) do
+  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv, :object) do
     # Much faster than keyword_init: true, which builds a hash for every hit.
-    def initialize(point: nil, normal: nil, t: nil, front_face: nil, material: nil, uv: nil)
-      super(point, normal, t, front_face, material, uv)
+    def initialize(point: nil, normal: nil, t: nil, front_face: nil, material: nil, uv: nil, object: nil)
+      super(point, normal, t, front_face, material, uv, object)
     end
   end
 
@@ -119,7 +127,8 @@ module Caustics
       @box = Aabb.new(minimum: Vec3.new(*@bounds[0, 3]), maximum: Vec3.new(*@bounds[3, 3]))
     end
 
-    def hit(ray, minimum, maximum)
+    # Returns the closest hit, or the first one that it finds with any: true.
+    def hit(ray, minimum, maximum, any: false)
       origin, direction = ray.origin, ray.direction
       ox, oy, oz = origin.x, origin.y, origin.z
       dx, dy, dz = direction.x, direction.y, direction.z
@@ -133,6 +142,8 @@ module Caustics
       while index < count
         if (object = objects[index])
           if (hit = object.hit(ray, minimum, maximum))
+            return hit if any
+
             closest = hit
             maximum = hit.t
           end
@@ -251,12 +262,21 @@ module Caustics
       point = ray.at(root)
       outward = (point - @center) / @radius
       front_face = ray.direction.dot(outward).negative?
-      Hit.new(point: point, normal: front_face ? outward : -outward, t: root, front_face: front_face, material: @material)
+      Hit.new(point: point, normal: front_face ? outward : -outward, t: root, front_face: front_face, material: @material, object: self)
     end
 
     def bounding_box
       radius = Vec3.new(@radius, @radius, @radius)
       Aabb.new(minimum: @center - radius, maximum: @center + radius)
+    end
+
+    # The half that faces a point outside the sphere.
+    def lamp_area = 2 * Math::PI * @radius * @radius
+
+    def lamp_point(viewer, first, second)
+      outward = Vec3.on_sphere(first, second)
+      outward = -outward if outward.dot(viewer - @center).negative?
+      [@center + outward * @radius, outward]
     end
   end
 
@@ -327,7 +347,7 @@ module Caustics
       normal = front_face ? @normal : -@normal
       normal = smooth_normal(normal, u, v) if @normals
       Hit.new(point: ray.at(distance), normal: normal, t: distance,
-              front_face: front_face, material: @material, uv: @uvs && interpolate(@uvs, u, v))
+              front_face: front_face, material: @material, uv: @uvs && interpolate(@uvs, u, v), object: self)
     end
 
     def bounding_box
@@ -335,6 +355,14 @@ module Caustics
       minimum = 3.times.map { |axis| points.map { |point| point[axis] }.min }
       maximum = 3.times.map { |axis| points.map { |point| point[axis] }.max }
       Aabb.new(minimum: Vec3.new(*minimum), maximum: Vec3.new(*maximum))
+    end
+
+    def lamp_area = (@b - @a).cross(@c - @a).length / 2
+
+    def lamp_point(_viewer, first, second)
+      across = Math.sqrt(first)
+      along = across * second
+      [@a * (1 - across) + @b * (across - along) + @c * along, @normal]
     end
 
     private
@@ -385,11 +413,11 @@ module Caustics
     def scatter(ray, hit, rng)
       case @kind
       when :lambertian
-        direction = hit.normal + Vec3.random_unit(rng)
+        direction = hit.normal + Vec3.on_sphere(rng.rand, rng.rand)
         direction = hit.normal if direction.near_zero?
         [Ray.new(hit.point, direction), color_at(hit)]
       when :metal
-        direction = ray.direction.normalize.reflect(hit.normal) + Vec3.random_unit(rng) * @fuzz
+        direction = ray.direction.normalize.reflect(hit.normal) + Vec3.on_sphere(rng.rand, rng.rand) * @fuzz
         direction.dot(hit.normal).positive? ? [Ray.new(hit.point, direction), color_at(hit)] : nil
       when :dielectric
         ratio = hit.front_face ? 1.0 / @index : @index
@@ -444,7 +472,7 @@ module Caustics
     end
 
     def ray(u, v, rng)
-      offset = random_disk(rng) * @lens_radius
+      offset = @lens_radius.zero? ? Vec3.new : on_disk(rng) * @lens_radius
       Ray.new(@origin + @right * offset.x + @up * offset.y, @lower_left + @horizontal * u + @vertical * v - @origin - @right * offset.x - @up * offset.y)
     end
 
@@ -454,11 +482,10 @@ module Caustics
       value.is_a?(Vec3) ? value : Vec3.new(*value)
     end
 
-    def random_disk(rng)
-      loop do
-        x, y = rng.rand * 2 - 1, rng.rand * 2 - 1
-        return Vec3.new(x, y, 0) if x * x + y * y < 1
-      end
+    def on_disk(rng)
+      radius = Math.sqrt(rng.rand)
+      turn = 2 * Math::PI * rng.rand
+      Vec3.new(radius * Math.cos(turn), radius * Math.sin(turn), 0)
     end
 
     protected
@@ -552,6 +579,12 @@ module Caustics
         closest = hit if hit && (closest.nil? || hit.t < closest.t)
       end
       closest
+    end
+
+    def blocked?(ray, minimum, maximum)
+      return true if @bvh&.hit(ray, minimum, maximum, any: true)
+
+      @unbounded_objects.any? { |object| object.hit(ray, minimum, maximum) }
     end
 
     def rebuild_acceleration!
@@ -657,6 +690,61 @@ module Caustics
     def initialize(seed = 42) = super
   end
 
+  # Spreads the first numbers of the paths through a pixel evenly over their range, which
+  # leaves less noise than independent numbers.
+  class Sampler < Rng
+    SIZE = 1024
+    PAIRS = 5
+    private_constant :SIZE, :PAIRS
+
+    # Every row holds one number of each path. Two rows are the first two dimensions of the
+    # Sobol sequence. Each pair has its own order, so that pairs do not depend on each other.
+    def self.rows
+      @rows ||= begin
+        halves = Array.new(SIZE.bit_length - 1) { |bit| SIZE >> (bit + 1) }
+        mixed = halves.drop(1).each_with_object([halves.first]) { |_, steps| steps << (steps.last ^ (steps.last >> 1)) }
+        first, second = [halves, mixed].map do |steps|
+          Array.new(SIZE) { |path| steps.each_with_index.reduce(0) { |sum, (step, bit)| sum ^ (path[bit] * step) }.fdiv(SIZE) }
+        end
+        random = Random.new(1)
+        Array.new(PAIRS) { shuffle([*0...SIZE], random).then { |order| [first.values_at(*order), second.values_at(*order)] } }.flatten(1)
+      end
+    end
+
+    # Swaps halves, quarters, and so on at random. Paths that cover the range together, such as
+    # the first 16, stay together.
+    def self.shuffle(paths, random)
+      return paths if paths.length == 1
+
+      halves = paths.each_slice(paths.length / 2).map { |half| shuffle(half, random) }
+      random.rand(2).zero? ? halves.flatten : halves.reverse.flatten
+    end
+    private_class_method :shuffle
+
+    def initialize(seed = 42)
+      super
+      @rows = Sampler.rows
+      @used = @rows.length
+      @path = -1
+    end
+
+    def next_path
+      @path = (@path + 1) % SIZE
+      @used = @rows.length
+      @starts = @rows.map { rand } if @path.zero?
+      @used = 0
+    end
+
+    def rand(limit = nil)
+      return super if limit
+      return super() if @used == @rows.length
+
+      number = (@starts[@used] + @rows[@used][@path]) % 1.0
+      @used += 1
+      number
+    end
+  end
+
   class Perlin
     def initialize(seed = 42)
       rng = Rng.new(seed)
@@ -720,6 +808,63 @@ module Caustics
     end
   end
 
+  # Lets diffuse surfaces look at the lamps of a scene instead of finding them by chance.
+  class Lamps
+    def self.of(scene)
+      shapes = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }.select do |shape|
+        shape.respond_to?(:lamp_area) && !shape.material.emission.near_zero? && !surrounds?(shape, scene.camera.origin)
+      end
+      new(shapes) if shapes.any?
+    end
+
+    def self.surrounds?(shape, point) = shape.is_a?(Sphere) && (point - shape.center).length <= shape.radius
+    private_class_method :surrounds?
+
+    def initialize(shapes)
+      @power = 0.0
+      @limits = shapes.map { |shape| @power += shape.lamp_area * shape.material.emission.length }
+      @shapes = shapes
+      @known = shapes.to_h { |shape| [shape, true] }
+    end
+
+    # Returns the light from one point of one lamp. A scattered ray can find the same light,
+    # so each of them counts in proportion to its probability.
+    def light(hit, scene, rng)
+      first, second, choice = rng.rand, rng.rand, rng.rand
+      target = @power * choice
+      shape = @shapes[@limits.bsearch_index { |limit| limit > target } || -1]
+      point, normal = shape.lamp_point(hit.point, first, second)
+      path = point - hit.point
+      distance = path.length
+      return if distance <= 0.002
+
+      direction = path / distance
+      scattered = Lamps.diffuse_density(hit.normal, direction)
+      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), 0.001, distance - 0.001)
+
+      shape.material.emission * (scattered / (scattered + density(shape, normal.dot(direction), distance)))
+    end
+
+    # Returns the part of a lamp that a ray counts, because #light has the rest.
+    def share(ray, hit, scattered)
+      return 1.0 unless @known[hit.object]
+
+      length = ray.direction.length
+      normal = hit.object.is_a?(Triangle) ? hit.object.normal : hit.normal
+      scattered / (scattered + density(hit.object, normal.dot(ray.direction) / length, hit.t * length))
+    end
+
+    # The probability per solid angle that a diffuse surface scatters a ray in a direction.
+    def self.diffuse_density(normal, direction) = [normal.dot(direction), 0.0].max / Math::PI
+
+    private
+
+    # The probability per solid angle that #light chooses a point of a lamp.
+    def density(shape, cosine, distance)
+      distance * distance * shape.material.emission.length / (@power * cosine.abs)
+    end
+  end
+
   module Renderer
     module_function
 
@@ -732,14 +877,16 @@ module Caustics
       data = "".b
       scene.rebuild_acceleration!
       camera = scene.camera.for_size(width, height)
+      lamps = Lamps.of(scene)
       y_range.each do |y|
         row = "".b
         (0...width).each do |x|
-          rng = Rng.new(seed ^ ((y * width + x) * 0x9e37_79b9))
+          rng = Sampler.new(seed ^ ((y * width + x) * 0x9e37_79b9))
           color = Vec3.new
           spp.times do
+            rng.next_path
             ray = camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
-            color += trace(ray, scene, rng, max_depth)
+            color += trace(ray, scene, lamps, rng, max_depth)
           end
           color = color / spp
           row << [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
@@ -750,18 +897,30 @@ module Caustics
       data
     end
 
-    def trace(ray, scene, rng, depth)
+    def trace(ray, scene, lamps, rng, depth)
       attenuation = Vec3.new(1, 1, 1)
-      depth.times do
+      gathered = Vec3.new
+      scattered_density = nil
+      depth.times do |bounce|
         hit = scene.hit(ray, 0.001, Float::INFINITY)
-        return attenuation * background(ray, scene) unless hit
-        return attenuation * hit.material.emission if hit.material.emission.dot(hit.material.emission).positive?
+        return gathered + attenuation * background(ray, scene) unless hit
+        emission = hit.material.emission
+        if emission.dot(emission).positive?
+          return gathered + attenuation * emission * (scattered_density ? lamps.share(ray, hit, scattered_density) : 1.0)
+        end
         scattered = hit.material.scatter(ray, hit, rng)
-        return Vec3.new unless scattered
+        return gathered unless scattered
         ray, color = scattered
         attenuation *= color
+        next unless lamps
+
+        # A subclass or another object may scatter in its own way.
+        diffuse = hit.material.instance_of?(Material) && hit.material.kind == :lambertian
+        light = lamps.light(hit, scene, rng) if diffuse && bounce + 1 < depth
+        gathered += attenuation * light if light
+        scattered_density = diffuse ? Lamps.diffuse_density(hit.normal, ray.direction.normalize) : nil
       end
-      Vec3.new
+      gathered
     end
 
     def background(ray, scene)

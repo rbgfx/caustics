@@ -151,7 +151,8 @@ caustics render scenes/glass.rb --engine rlsl_c --size 400x225 --spp 256 -o glas
 The <code>:rlsl_c</code> and <code>:metal</code> engines support up to 500
 spheres, planes, triangles, and quads with every material in a constant color, and
 every camera option. A quad counts as two objects. They
-converge to the image of the Ruby engine, but draw different random numbers.
+converge to the image of the Ruby engine, but draw different random numbers and need more
+samples, above all in scenes with small lamps.
 Textures and meshes with `normals:` raise `Caustics::UnsupportedError`. The Metal engine requires a Metal-capable macOS host.
 
 ## Development
