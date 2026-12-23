@@ -609,8 +609,8 @@ module Caustics
       def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, progress: nil)
         return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
 
-        chunk = (height + workers - 1) / workers
-        jobs = (0...height).each_slice(chunk).map { |rows| rows.first..rows.last }
+        count = [workers, height].min
+        jobs = Array.new(count) { |first| (first...height).step(count) }
         children = []
         jobs.each do |range|
           reader, writer = IO.pipe
@@ -632,7 +632,7 @@ module Caustics
         readers = children.map do |reader, pid, range|
           Thread.new { [reader.read, reader, pid, range] }
         end
-        data = readers.map do |thread|
+        parts = readers.map do |thread|
           bytes, reader, pid, range = thread.value
           reader.close
           _, status = Process.waitpid2(pid)
@@ -640,7 +640,9 @@ module Caustics
           completed += 1
           progress.call(completed, jobs.length) if progress
           bytes
-        end.join
+        end
+        row_size = width * 4
+        data = Array.new(height) { |y| parts[y % count].byteslice(y / count * row_size, row_size) }.join
         Tessel::Image.from_rgba(width, height, data)
       ensure
         readers&.each(&:join)

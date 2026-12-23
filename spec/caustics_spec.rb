@@ -189,9 +189,11 @@ RSpec.describe Caustics do
 
   it "renders the same pixels with one or multiple workers" do
     scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 0.5, material: lambertian([0.8, 0.2, 0.2]) }
-    single = Caustics.render(scene, width: 4, height: 3, spp: 2, workers: 1, seed: 7)
-    parallel = Caustics.render(scene, width: 4, height: 3, spp: 2, workers: 2, seed: 7)
-    expect(parallel.bytes).to eq(single.bytes)
+    single = Caustics.render(scene, width: 4, height: 7, spp: 2, workers: 1, seed: 7)
+    [2, 3, 7, 9].each do |workers|
+      parallel = Caustics.render(scene, width: 4, height: 7, spp: 2, workers: workers, seed: 7)
+      expect(parallel.bytes).to eq(single.bytes)
+    end
   end
 
   it "reports completed parallel tiles" do

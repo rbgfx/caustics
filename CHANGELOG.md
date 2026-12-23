@@ -10,6 +10,7 @@
 - Accept small triangles. Collinearity is now relative to the edge lengths.
 - Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
 - Speed up BVH construction and ray intersection without changing rendered pixels.
+- Interleave rows between render workers so that every worker gets a similar amount of work.
 
 ## [0.2.1] - 2026-09-26
 
