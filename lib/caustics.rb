@@ -559,14 +559,21 @@ module Caustics
       triangles.each { |triangle| add_object(triangle) }
     end
 
-    # Accepts a path or a loaded Riggle scene, which keeps its current pose.
-    def model(source, material: nil)
+    # Accepts a path or a loaded Riggle scene, which keeps its current pose. The model is scaled,
+    # turned by degrees around the X, Y, and Z axis in this order, and moved.
+    def model(source, material: nil, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1)
+      position, rotation, scale = vec(position), vec(rotation), Float(scale)
+      raise ArgumentError, "model position and rotation must be finite" unless position.finite? && rotation.finite?
+      raise ArgumentError, "model scale must be positive and finite" unless scale.finite? && scale.positive?
+
       source = load_model(source) if source.is_a?(String) || source.respond_to?(:to_path)
       raise UnsupportedError, "models require a Riggle version with Scene#world_primitives" unless source.respond_to?(:world_primitives)
 
       materials = Hash.new { |cache, key| cache[key] = model_material(key) }.compare_by_identity
+      turn = rotation_by(rotation)
       source.world_primitives.select { |primitive| primitive.mode == :triangles }.flat_map do |primitive|
-        mesh(positions: primitive.positions, indices: primitive.indices, normals: primitive.normals, uvs: primitive.uvs,
+        mesh(positions: primitive.positions.map { |point| turn.call(point) * scale + position }, indices: primitive.indices,
+             normals: primitive.normals&.map { |normal| normal && turn.call(normal) }, uvs: primitive.uvs,
              material: material || materials[primitive.material])
       end
     end
@@ -611,6 +618,19 @@ module Caustics
       Riggle.load(path)
     rescue LoadError => error
       raise UnsupportedError, "Riggle is required to load models: #{error.message}"
+    end
+
+    def rotation_by(degrees)
+      radians = degrees * (Math::PI / 180)
+      sine_x, sine_y, sine_z = radians.to_a.map { |angle| Math.sin(angle) }
+      cosine_x, cosine_y, cosine_z = radians.to_a.map { |angle| Math.cos(angle) }
+      lambda do |point|
+        x, y, z = point.to_a
+        y, z = y * cosine_x - z * sine_x, y * sine_x + z * cosine_x
+        z, x = z * cosine_y - x * sine_y, z * sine_y + x * cosine_y
+        x, y = x * cosine_z - y * sine_z, x * sine_z + y * cosine_z
+        Vec3.new(x, y, z)
+      end
     end
 
     def model_material(source)

@@ -37,6 +37,8 @@ command = ARGV.shift
 path = ARGV.shift
 abort parser.help unless %w[render bench codegen preview].include?(command)
 abort "caustics: scene file is required" unless path
+included = File.expand_path("../#{path}", __dir__)
+path = included if !File.file?(path) && path.start_with?("scenes/") && File.file?(included)
 abort "caustics: scene file not found: #{path}" unless File.file?(path)
 abort "caustics: size, spp, workers and max-depth must be positive" unless [*size, spp, workers, max_depth].all?(&:positive?)
 abort "caustics: unknown engine: #{engines.join(",")}" unless engines.any? && (engines - %i[ruby rlsl_c metal]).empty?
@@ -108,6 +110,11 @@ begin
   when "codegen"
     puts Caustics::Engines::ShaderCodegen.generate(scene)
   when "preview"
+    begin
+      require "rbgl"
+    rescue LoadError
+      abort "caustics: preview requires the optional rbgl gem"
+    end
     Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output)
   end
 rescue Caustics::UnsupportedError => error

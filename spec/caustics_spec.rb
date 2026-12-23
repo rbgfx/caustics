@@ -292,6 +292,22 @@ RSpec.describe Caustics do
     FileUtils.remove_entry(directory) if directory
   end
 
+  it "scales, turns, and moves a model" do
+    part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :material, keyword_init: true)
+    source = Struct.new(:world_primitives).new([part.new(mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3)])
+    scene = Caustics::Scene.new
+
+    triangle, = scene.model(source, position: [5, 6, 7], rotation: [90, 90, 0], scale: 2)
+    expect([triangle.a, triangle.b, triangle.c].map { |corner| corner.to_a.map { |value| value.round(9) } }).to eq([[5, 6, 7], [5, 6, 5], [7, 6, 7]])
+    hit = triangle.hit(Caustics::Ray.new(Caustics::Vec3.new(5.5, 5, 6.5), Caustics::Vec3.new(0, 1, 0)), 0.001, 10)
+    expect(hit.normal.to_a.map { |value| value.round(9) }).to eq([0, -1, 0])
+
+    [{ scale: 0 }, { scale: Float::NAN }, { position: [0, 0, Float::INFINITY] }].each do |options|
+      expect { scene.model(source, **options) }.to raise_error(ArgumentError, /model/)
+    end
+    expect(scene.objects.length).to eq(1)
+  end
+
   it "rejects mesh normals and UVs that do not fit the positions" do
     scene = Caustics::Scene.new
     material = scene.lambertian([1, 1, 1])
@@ -345,6 +361,20 @@ RSpec.describe Caustics do
     allow(scene).to receive(:hit).and_raise("broken")
 
     expect { Caustics.render(scene, width: 4, height: 4, workers: 2) }.to raise_error(Caustics::Error, /render worker failed/)
+  end
+
+  it "finds the included scenes from any directory" do
+    command = File.expand_path("../exe/caustics", __dir__)
+    library = File.expand_path("../lib", __dir__)
+    Dir.mktmpdir do |directory|
+      stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I", library, command, "render", "scenes/cornell.rb", "--size", "4x4", "--spp", "1", chdir: directory)
+      expect(status.success?).to be(true), stderr
+      expect(stdout).to eq("out.png\n")
+
+      Dir.mkdir(File.join(directory, "scenes"))
+      File.write(File.join(directory, "scenes", "shader.rb"), "abort 'my own scene'")
+      expect(Open3.capture3(RbConfig.ruby, "-I", library, command, "render", "scenes/shader.rb", chdir: directory)[1]).to eq("my own scene\n")
+    end
   end
 
   it "shows the progress of a render in a terminal only" do

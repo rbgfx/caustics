@@ -61,6 +61,10 @@ caustics render scenes/weekend.rb --size 400x225 --spp 16 --progress-gif -o prog
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
 
+The gem includes `scenes/weekend.rb`, `scenes/cornell.rb`, `scenes/glass.rb`, and
+`scenes/shader.rb`. The command finds them from any directory. `preview` opens a window
+and needs the optional [RBGL](https://github.com/rbgfx/rbgl) gem.
+
 `caustics --help` lists every option. In a terminal, `render` shows the progress
 and the remaining time of the Ruby engine.
 
@@ -115,6 +119,14 @@ scene = Caustics::Scene.build do
 end
 ~~~
 
+Pass `position:`, `scale:`, and `rotation:` to place the model. The rotation is in degrees
+around the X, Y, and Z axis, in this order. Use the bounds of the file to give it a size:
+
+~~~ruby
+statue = Riggle.load("statue.obj")
+scene.model statue, position: [0, 1, 0], rotation: [0, 45, 0], scale: 1 / statue.bounds.radius
+~~~
+
 `model "statue.obj", material: dielectric(1.5)` replaces the materials of the file.
 Transparency, vertex colors, and textures for roughness or emission are ignored.
 A model texture that is missing or that
@@ -138,6 +150,32 @@ scene.mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: [0,
 UV coordinates start at the top left of the image, as in glTF. Without `uvs:`, and on every
 other shape, an image texture is projected along the Y axis with `scale` pixels
 per unit.
+
+### Shapes, materials, and light
+
+| Shapes | Materials | Textures for `lambertian` and `metal` |
+| --- | --- | --- |
+| `sphere center:, radius:` | `lambertian(color)` | `checker(color, color, scale: 1)` |
+| `plane point:, normal:` | `metal(color, fuzz: 0)` | `noise_texture(scale: 1)` |
+| `triangle a:, b:, c:` | `dielectric(1.5)`, by refractive index | `image_texture("file.png")` |
+| `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
+
+The sky lights a scene by default. Turn it off to light a room with lamps, as
+`scenes/cornell.rb` does. A lamp may be brighter than 1:
+
+~~~ruby
+SCENE = Caustics::Scene.build do
+  camera from: [0, 1, 5], to: [0, 0.5, 0], fov: 40, aperture: 0.1, focus_distance: 5
+  background sky: false
+  plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.7, 0.7, 0.7])
+  sphere center: [0, 0.5, 0], radius: 0.5, material: metal([0.9, 0.7, 0.4], fuzz: 0.1)
+  quad a: [-1, 3, -1], b: [1, 3, -1], c: [1, 3, 1], d: [-1, 3, 1], material: diffuse_light([6, 6, 5])
+end
+~~~
+
+A lamp lights diffuse surfaces directly, so 16 samples per pixel already give a clear
+image. The light that a lamp sends through glass or over a mirror needs many more. `aperture`
+blurs everything that is not `focus_distance` away from the camera.
 
 ## Engines
 

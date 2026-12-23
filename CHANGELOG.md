@@ -11,6 +11,8 @@
 - Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
 - Add `normals:` and `uvs:` to `Scene#mesh` for smooth shading and image textures, and accept a `Tessel::Image` in `image_texture`.
 - Add `Scene#model` to add an OBJ or glTF model with its materials, textures, and transforms, through optional Riggle.
+- Add `position:`, `rotation:`, and `scale:` to `Scene#model`.
+- Add `scenes/cornell.rb`, and find the included scenes from any directory on the command line.
 - Accept textures in `metal`, and add `tint:` to `image_texture`.
 - Speed up BVH construction and ray intersection without changing rendered pixels.
 - Split the BVH by surface area, which nearly halves render times of triangle meshes.
