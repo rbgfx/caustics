@@ -214,6 +214,35 @@ RSpec.describe Caustics do
     expect(images.last).to eq(images.first)
   end
 
+  it "interpolates mesh normals and maps image textures by UV" do
+    image = Tessel::Image.new(2, 2)
+    { [0, 0] => [255, 0, 0, 255], [1, 0] => [0, 255, 0, 255], [0, 1] => [0, 0, 255, 255], [1, 1] => [255, 255, 255, 255] }.each { |(x, y), color| image[x, y] = color }
+    scene = Caustics::Scene.build do
+      mesh positions: [[-1, 1, 0], [1, 1, 0], [-1, -1, 0], [1, -1, 0]], indices: [0, 2, 1, 1, 2, 3],
+           normals: [[-1, 0, 1], [1, 0, 1], [-1, 0, 1], [1, 0, 1]], uvs: [[0, 0], [1, 0], [0, 1], [1, 1]],
+           material: lambertian(image_texture(image))
+    end
+    look = lambda do |x, y, from: 3|
+      ray = Caustics::Ray.new(Caustics::Vec3.new(x, y, from), Caustics::Vec3.new(0, 0, -from))
+      hit = scene.hit(ray, 0.001, Float::INFINITY)
+      [hit.normal.to_a.map { |value| value.round(6) }, hit.material.scatter(ray, hit, Caustics::Rng.new(1)).last.to_a]
+    end
+
+    expect(look.call(0.5, 0.5)).to eq([[0.447214, 0.0, 0.894427], [0.0, 1.0, 0.0]])
+    expect(look.call(-0.5, 0.5).last).to eq([1.0, 0.0, 0.0])
+    expect(look.call(-0.5, -0.5).last).to eq([0.0, 0.0, 1.0])
+    expect(look.call(0.5, 0.5, from: -3).first).to eq([-0.447214, 0.0, -0.894427])
+  end
+
+  it "rejects mesh normals and UVs that do not fit the positions" do
+    scene = Caustics::Scene.new
+    material = scene.lambertian([1, 1, 1])
+    [{ normals: [[0, 0, 1]] }, { uvs: [[0, 0]] }, { uvs: [[0, 0, 0]] * 3 }, { uvs: [[0, Float::NAN]] * 3 }].each do |attributes|
+      expect { scene.mesh(positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], material: material, **attributes) }.to raise_error(ArgumentError, /mesh (normals|uvs)/)
+    end
+    expect(scene.objects).to be_empty
+  end
+
   it "rejects malformed mesh indices without changing the scene" do
     scene = Caustics::Scene.new
     positions = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]

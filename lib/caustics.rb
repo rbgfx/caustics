@@ -47,7 +47,7 @@ module Caustics
   Ray = Struct.new(:origin, :direction) do
     def at(distance) = origin + direction * distance
   end
-  Hit = Struct.new(:point, :normal, :t, :front_face, :material, keyword_init: true)
+  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv, keyword_init: true)
 
   class Aabb
     attr_reader :minimum, :maximum
@@ -256,8 +256,9 @@ module Caustics
   class Triangle
     attr_reader :a, :b, :c, :material
 
-    def initialize(a:, b:, c:, material:)
+    def initialize(a:, b:, c:, material:, normals: nil, uvs: nil)
       @a, @b, @c, @material = a, b, c, material
+      @normals, @uvs = normals, uvs
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
     end
@@ -292,8 +293,10 @@ module Caustics
 
       outward = edge1.cross(edge2).normalize
       front_face = ray.direction.dot(outward).negative?
-      Hit.new(point: ray.at(distance), normal: front_face ? outward : -outward, t: distance,
-              front_face: front_face, material: @material)
+      normal = front_face ? outward : -outward
+      normal = smooth_normal(normal, u, v) if @normals
+      Hit.new(point: ray.at(distance), normal: normal, t: distance,
+              front_face: front_face, material: @material, uv: @uvs && interpolate(@uvs, u, v))
     end
 
     def bounding_box
@@ -307,6 +310,17 @@ module Caustics
 
     def edge1 = @b - @a
     def edge2 = @c - @a
+
+    def interpolate(values, u, v)
+      values[0].zip(values[1], values[2]).map { |a, b, c| a * (1.0 - u - v) + b * u + c * v }
+    end
+
+    def smooth_normal(facing, u, v)
+      normal = Vec3.new(*interpolate(@normals, u, v))
+      return facing if normal.near_zero?
+
+      (normal.dot(facing).negative? ? -normal : normal).normalize
+    end
   end
 
   class Quad
@@ -345,7 +359,7 @@ module Caustics
       when :lambertian
         direction = hit.normal + Vec3.random_unit(rng)
         direction = hit.normal if direction.near_zero?
-        [Ray.new(hit.point, direction), @color.respond_to?(:value) ? @color.value(hit.point) : @color]
+        [Ray.new(hit.point, direction), color_at(hit)]
       when :metal
         direction = ray.direction.normalize.reflect(hit.normal) + Vec3.random_unit(rng) * @fuzz
         direction.dot(hit.normal).positive? ? [Ray.new(hit.point, direction), @color] : nil
@@ -361,6 +375,14 @@ module Caustics
         [Ray.new(hit.point, direction), Vec3.new(1, 1, 1)]
       else nil
       end
+    end
+
+    private
+
+    def color_at(hit)
+      return @color unless @color.respond_to?(:value)
+
+      hit.uv && @color.respond_to?(:value_at) ? @color.value_at(*hit.uv) : @color.value(hit.point)
     end
   end
 
@@ -464,16 +486,20 @@ module Caustics
       add_object(Quad.new(a: vec(a), b: vec(b), c: vec(c), d: vec(d), material: material))
     end
 
-    def mesh(positions:, indices:, material:)
+    def mesh(positions:, indices:, material:, normals: nil, uvs: nil)
       raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
       unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }
         raise ArgumentError, "mesh index out of range"
       end
 
       points = positions.map { |position| vec(position) }
+      normals = vertex_values(normals, "normals", points.length, 3)
+      uvs = vertex_values(uvs, "uvs", points.length, 2)
       triangles = indices.each_slice(3).filter_map do |corners|
         a, b, c = points.values_at(*corners)
-        Triangle.new(a: a, b: b, c: c, material: material) unless Triangle.collinear?(a, b, c)
+        next if Triangle.collinear?(a, b, c)
+
+        Triangle.new(a: a, b: b, c: c, material: material, normals: corner_values(normals, corners), uvs: corner_values(uvs, corners))
       end
       triangles.each { |triangle| add_object(triangle) }
     end
@@ -498,13 +524,29 @@ module Caustics
     def dielectric(index = 1.5) = Material.new(index: index, kind: :dielectric)
     def diffuse_light(color) = Material.new(emission: vec(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
-    def image_texture(path, scale: 1) = ImageTexture.from_file(path, scale: scale)
+    def image_texture(source, scale: 1) = source.is_a?(Tessel::Image) ? ImageTexture.new(image: source, scale: scale) : ImageTexture.from_file(source, scale: scale)
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
 
     private
 
     def vec(value)
       value.is_a?(Vec3) ? value : Vec3.new(*value)
+    end
+
+    def vertex_values(values, name, count, size)
+      return unless values
+      raise ArgumentError, "mesh #{name} must match the positions" unless values.length == count
+
+      values.map do |value|
+        value&.to_a&.map { |component| Float(component) }.tap do |components|
+          raise ArgumentError, "mesh #{name} must be finite and have #{size} components" unless components.nil? || (components.length == size && components.all?(&:finite?))
+        end
+      end
+    end
+
+    def corner_values(values, corners)
+      corner = values&.values_at(*corners)
+      corner if corner&.all?
     end
 
     def add_object(object)
@@ -529,16 +571,17 @@ module Caustics
       new(image: Tessel.read(path), scale: scale)
     end
 
-    def value(point)
-      return Vec3.new(0, 0, 0) if @image.width.zero? || @image.height.zero?
-
-      u = (point.x * @scale).floor % @image.width
-      v = (point.z * @scale).floor % @image.height
-      red, green, blue, = @image[u, v]
-      Vec3.new(decode(red), decode(green), decode(blue))
-    end
+    def value(point) = pixel(point.x * @scale, point.z * @scale)
+    def value_at(u, v) = pixel(u * @scale * @image.width, v * @scale * @image.height)
 
     private
+
+    def pixel(x, y)
+      return Vec3.new(0, 0, 0) if @image.width.zero? || @image.height.zero?
+
+      red, green, blue, = @image[x.floor % @image.width, y.floor % @image.height]
+      Vec3.new(decode(red), decode(green), decode(blue))
+    end
 
     # Undoes the square root that the renderer applies to its output.
     def decode(byte) = (byte / 255.0)**2

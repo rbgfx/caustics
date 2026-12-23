@@ -9,6 +9,7 @@
 - Reject non-finite camera vectors, object positions, and colors when the scene is built instead of failing during rendering.
 - Accept small triangles. Collinearity is now relative to the edge lengths.
 - Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
+- Add `normals:` and `uvs:` to `Scene#mesh` for smooth shading and image textures, and accept a `Tessel::Image` in `image_texture`.
 - Speed up BVH construction and ray intersection without changing rendered pixels.
 - Run the command line tool with YJIT on Ruby 3.3 and later, which more than halves render times.
 - Follow the image proportions when the camera has no `aspect`. Images that are not 16:9 were stretched, so they will change.

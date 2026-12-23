@@ -93,6 +93,22 @@ scene.mesh positions: primitive.positions, indices: primitive.indices,
            material: scene.lambertian([0.7, 0.7, 0.7])
 ~~~
 
+Pass `normals:` for smooth shading and `uvs:` to wrap an image texture around the
+mesh, one entry per position:
+
+~~~ruby
+primitive = Riggle.load("model.glb").meshes.first.primitives.first
+texture = scene.image_texture(primitive.material.base_color_texture.image)
+scene.mesh positions: primitive.positions, indices: primitive.indices,
+           normals: primitive.normals, uvs: primitive.uvs,
+           material: scene.lambertian(texture)
+~~~
+
+UV coordinates start at the top left of the image, as in glTF. OBJ files count
+`v` from the bottom, so pass `[u, 1 - v]` for them. Without `uvs:`, and on every
+other shape, an image texture is projected along the Y axis with `scale` pixels
+per unit.
+
 ## Engines
 
 ~~~sh
