@@ -2,18 +2,11 @@
 # frozen_string_literal: true
 
 require "optparse"
+require "tmpdir"
 require "caustics"
 
 RubyVM::YJIT.enable if defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
 
-command = ARGV.shift
-unless %w[render bench codegen preview].include?(command)
-  warn "usage: caustics render|bench|codegen|preview SCENE.rb [--size WxH] [--spp N] [--workers N] [--engine NAME,...] [--progress-gif] [-o FILE]"
-  exit 1
-end
-
-path = ARGV.shift
-raise ArgumentError, "scene file is required" unless path
 output = "out.png"
 output_explicit = false
 size = [400, 225]
@@ -23,56 +16,83 @@ seed = 42
 max_depth = 8
 engines = [:ruby]
 progress_gif = false
-OptionParser.new do |options|
-  options.on("-o FILE") { |value| output = value; output_explicit = true }
-  options.on("--size SIZE") { |value| size = value.split("x").map(&:to_i) }
-  options.on("--spp N", Integer) { |value| spp = value }
-  options.on("--workers N", Integer) { |value| workers = value }
-  options.on("--seed N", Integer) { |value| seed = value }
-  options.on("--max-depth N", Integer) { |value| max_depth = value }
-  options.on("--engine NAME") { |value| engines = value.split(",").map { |name| name.to_sym } }
-  options.on("--progress-gif") { progress_gif = true }
-end.parse!(ARGV)
-raise ArgumentError, "size must be WIDTHxHEIGHT" unless size.length == 2 && size.all?(&:positive?)
-raise ArgumentError, "spp, workers and max-depth must be positive" unless [spp, workers, max_depth].all?(&:positive?)
-raise ArgumentError, "--progress-gif is only valid with render" if progress_gif && command != "render"
+parser = OptionParser.new do |options|
+  options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
+  options.version = Caustics::VERSION
+  options.on("-o FILE", "Output image, #{output} by default") { |value| output = value; output_explicit = true }
+  options.on("--size WxH", /\A\d+x\d+\z/, "Image size, #{size.join("x")} by default") { |value| size = value.split("x").map(&:to_i) }
+  options.on("--spp N", Integer, "Samples per pixel, #{spp} by default") { |value| spp = value }
+  options.on("--workers N", Integer, "Render processes, #{workers} by default") { |value| workers = value }
+  options.on("--seed N", Integer, "Random seed, #{seed} by default") { |value| seed = value }
+  options.on("--max-depth N", Integer, "Bounces per path, #{max_depth} by default") { |value| max_depth = value }
+  options.on("--engine NAME", "ruby, rlsl_c or metal; bench accepts a comma separated list") { |value| engines = value.split(",").map { |name| name.to_sym } }
+  options.on("--progress-gif", "Write a cumulative frame after every sample") { progress_gif = true }
+end
+begin
+  parser.parse!(ARGV)
+rescue OptionParser::ParseError => error
+  abort "caustics: #{error.message}"
+end
+command = ARGV.shift
+path = ARGV.shift
+abort parser.help unless %w[render bench codegen preview].include?(command)
+abort "caustics: scene file is required" unless path
+abort "caustics: scene file not found: #{path}" unless File.file?(path)
+abort "caustics: size, spp, workers and max-depth must be positive" unless [*size, spp, workers, max_depth].all?(&:positive?)
+abort "caustics: unknown engine: #{engines.join(",")}" unless engines.any? && (engines - %i[ruby rlsl_c metal]).empty?
+abort "caustics: --progress-gif is only valid with render" if progress_gif && command != "render"
+if %w[render preview].include?(command)
+  output = "out.gif" if progress_gif && !output_explicit
+  abort "caustics: output directory not found: #{File.dirname(output)}" unless File.directory?(File.dirname(output))
+  if progress_gif
+    abort "caustics: --progress-gif output must end in .gif" unless File.extname(output).downcase == ".gif"
+  else
+    begin
+      Dir.mktmpdir { |directory| Tessel::Image.new(1, 1).write(File.join(directory, "probe#{File.extname(output)}")) }
+    rescue Tessel::UnsupportedError
+      abort "caustics: unknown image format: #{output}"
+    end
+  end
+end
 load path
 scene = defined?(SCENE) ? SCENE : $scene
-raise ArgumentError, "scene file must assign SCENE or $scene" unless scene
+abort "caustics: scene file must assign SCENE or $scene" unless scene
 
-case command
-when "render"
-  raise ArgumentError, "render accepts one engine" unless engines.one?
-  if progress_gif
-    output = "out.gif" unless output_explicit
-    raise ArgumentError, "--progress-gif output must end in .gif" unless File.extname(output).downcase == ".gif"
-    begin
-      require "flipbook"
-    rescue LoadError => error
-      raise LoadError, "caustics --progress-gif requires the optional flipbook gem", cause: error
-    end
-    accumulator = Caustics::Accumulator.new(size[0], size[1])
-    Flipbook::GIF::Writer.open(output, width: size[0], height: size[1], loop: true, palette: :per_frame) do |writer|
-      spp.times do
-        sample = Caustics.render(scene, width: size[0], height: size[1], spp: 1, max_depth: max_depth,
-                                 workers: workers, seed: seed + accumulator.samples, engine: engines.first)
-        writer.add(accumulator.add(sample), delay: Rational(1, 10))
+begin
+  case command
+  when "render"
+    abort "caustics: render accepts one engine" unless engines.one?
+    if progress_gif
+      begin
+        require "flipbook"
+      rescue LoadError
+        abort "caustics: --progress-gif requires the optional flipbook gem"
       end
+      accumulator = Caustics::Accumulator.new(size[0], size[1])
+      Flipbook::GIF::Writer.open(output, width: size[0], height: size[1], loop: true, palette: :per_frame) do |writer|
+        spp.times do
+          sample = Caustics.render(scene, width: size[0], height: size[1], spp: 1, max_depth: max_depth,
+                                   workers: workers, seed: seed + accumulator.samples, engine: engines.first)
+          writer.add(accumulator.add(sample), delay: Rational(1, 10))
+        end
+      end
+    else
+      Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
+                      workers: workers, seed: seed, engine: engines.first).write(output)
     end
-  else
-    Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
-                    workers: workers, seed: seed, engine: engines.first).write(output)
+    puts output
+  when "bench"
+    results = Caustics.benchmark(scene, engines: engines, width: size[0], height: size[1], spp: spp, max_depth: max_depth)
+    baseline = results[:ruby] || results.values.first
+    puts "engine seconds ratio"
+    results.each do |name, seconds|
+      puts format("%s %.3fs %.2fx", name, seconds, seconds / baseline)
+    end
+  when "codegen"
+    puts Caustics::Engines::ShaderCodegen.generate(scene)
+  when "preview"
+    Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output)
   end
-  puts output
-when "bench"
-  results = Caustics.benchmark(scene, engines: engines, width: size[0], height: size[1], spp: spp, max_depth: max_depth)
-  baseline = results[:ruby] || results.values.first
-  puts "engine seconds ratio"
-  results.each do |name, seconds|
-    puts format("%s %.3fs %.2fx", name, seconds, seconds / baseline)
-  end
-when "codegen"
-  puts Caustics::Engines::ShaderCodegen.generate(scene)
-when "preview"
-  Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output)
+rescue Caustics::UnsupportedError => error
+  abort "caustics: #{error.message}"
 end

@@ -11,6 +11,8 @@
 - Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
 - Speed up BVH construction and ray intersection without changing rendered pixels.
 - Run the command line tool with YJIT on Ruby 3.3 and later, which more than halves render times.
+- Add `--help` and `--version` to the command line, and report wrong arguments without a backtrace.
+- Reject an unknown output format or a missing output directory before rendering instead of after it.
 - Interleave rows between render workers so that every worker gets a similar amount of work.
 
 ## [0.2.1] - 2026-09-26

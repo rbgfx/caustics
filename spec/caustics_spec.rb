@@ -40,6 +40,33 @@ RSpec.describe Caustics do
     end
   end
 
+  it "explains command line mistakes before rendering" do
+    root = File.expand_path("..", __dir__)
+    run = ->(*arguments) { Open3.capture3(ENV.to_h, RbConfig.ruby, "exe/caustics", *arguments, chdir: root) }
+    scene = File.join(root, "scenes", "shader.rb")
+    Dir.mktmpdir do |directory|
+      [
+        [["render"], /scene file is required/],
+        [["render", "missing.rb"], /scene file not found: missing\.rb/],
+        [["render", scene, "--size", "10"], /--size 10/],
+        [["render", scene, "--bogus"], /--bogus/],
+        [["render", scene, "--engine", "gpu"], /unknown engine: gpu/],
+        [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
+        [["render", scene, "-o", File.join(directory, "out.jpg")], /unknown image format/],
+        [["codegen", File.join(root, "scenes", "weekend.rb")], /spheres/]
+      ].each do |arguments, message|
+        _stdout, stderr, status = run.call(*arguments)
+        expect(status.exitstatus).to eq(1)
+        expect(stderr).to match(/\Acaustics: .*#{message}.*\n\z/)
+      end
+    end
+
+    help, _stderr, status = run.call("render", "--help")
+    expect(status.success?).to be(true)
+    expect(help).to include("--size", "--max-depth", "--engine")
+    expect(run.call("--version").first).to include(Caustics::VERSION)
+  end
+
   it "computes sphere hits" do
     sphere = Caustics::Sphere.new(center: Caustics::Vec3.new, radius: 1, material: Caustics::Material.new)
     hit = sphere.hit(Caustics::Ray.new(Caustics::Vec3.new(0, 0, 3), Caustics::Vec3.new(0, 0, -1)), 0.001, Float::INFINITY)

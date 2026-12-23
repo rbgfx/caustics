@@ -47,7 +47,8 @@ gem install caustics
 ### Requirements
 
 - Ruby 3.1 or newer.
-- The Metal engine requires macOS with a Metal-capable device.
+- The `:rlsl_c` engine requires [RLSL](https://github.com/rbgfx/rlsl) 1.0.1 or newer.
+- The `:metal` engine requires RLSL, [Metaco](https://github.com/rbgfx/metaco), and macOS with a Metal-capable device.
 
 ## Quick Start
 
@@ -58,6 +59,8 @@ caustics render scenes/weekend.rb --size 400x225 --spp 16 --workers 4 -o out.png
 caustics render scenes/weekend.rb --size 400x225 --spp 16 --progress-gif -o progress.gif
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
+
+`caustics --help` lists every option.
 
 `--progress-gif` writes a cumulative frame after every sample. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use it.
 
