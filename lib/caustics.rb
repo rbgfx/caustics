@@ -10,7 +10,11 @@ module Caustics
 
   class Vec3
     attr_accessor :x, :y, :z
-    def initialize(x = 0, y = 0, z = 0) = (@x, @y, @z = x.to_f, y.to_f, z.to_f)
+    def initialize(x = 0, y = 0, z = 0)
+      @x = x.to_f
+      @y = y.to_f
+      @z = z.to_f
+    end
     def +(other) = Vec3.new(x + other.x, y + other.y, z + other.z)
     def -(other) = Vec3.new(x - other.x, y - other.y, z - other.z)
     def -@ = Vec3.new(-x, -y, -z)
@@ -53,11 +57,14 @@ module Caustics
     end
 
     def hit?(ray, minimum, maximum)
-      3.times do |axis|
-        origin = ray.origin.to_a[axis]
-        direction = ray.direction.to_a[axis]
-        lower = @minimum.to_a[axis]
-        upper = @maximum.to_a[axis]
+      axis = 0
+      while axis < 3
+        case axis
+        when 0 then origin, direction, lower, upper = ray.origin.x, ray.direction.x, @minimum.x, @maximum.x
+        when 1 then origin, direction, lower, upper = ray.origin.y, ray.direction.y, @minimum.y, @maximum.y
+        else origin, direction, lower, upper = ray.origin.z, ray.direction.z, @minimum.z, @maximum.z
+        end
+        axis += 1
         if direction.abs < Float::EPSILON
           return false if origin < lower || origin > upper
           next
@@ -93,23 +100,25 @@ module Caustics
   class BvhNode
     attr_reader :box
 
-    def initialize(objects)
+    def initialize(objects, boxes = nil)
       raise ArgumentError, "BVH needs at least one object" if objects.empty?
+
+      boxes ||= objects.each_with_object({}.compare_by_identity) { |object, result| result[object] = object.bounding_box }
 
       if objects.length == 1
         @left = @right = objects.first
-        @box = @left.bounding_box
+        @box = boxes[@left]
         return
       end
 
-      axis = longest_axis(objects)
-      sorted = objects.sort_by { |object| object.bounding_box.minimum.to_a[axis] + object.bounding_box.maximum.to_a[axis] }
+      axis = longest_axis(objects.map { |object| boxes[object] })
+      sorted = objects.sort_by { |object| boxes[object].minimum.to_a[axis] + boxes[object].maximum.to_a[axis] }
       midpoint = sorted.length / 2
       @left = sorted.take(midpoint)
       @right = sorted.drop(midpoint)
-      @left = @left.length == 1 ? @left.first : BvhNode.new(@left)
-      @right = @right.length == 1 ? @right.first : BvhNode.new(@right)
-      @box = Aabb.around(@left.bounding_box, @right.bounding_box)
+      @left = @left.length == 1 ? @left.first : BvhNode.new(@left, boxes)
+      @right = @right.length == 1 ? @right.first : BvhNode.new(@right, boxes)
+      @box = Aabb.around(boxes[@left] || @left.box, boxes[@right] || @right.box)
     end
 
     def hit(ray, minimum, maximum)
@@ -125,8 +134,8 @@ module Caustics
 
     private
 
-    def longest_axis(objects)
-      bounds = objects.map(&:bounding_box).reduce { |left, right| Aabb.around(left, right) }
+    def longest_axis(boxes)
+      bounds = boxes.reduce { |left, right| Aabb.around(left, right) }
       lengths = bounds.maximum.to_a.zip(bounds.minimum.to_a).map { |max, min| max - min }
       lengths.each_with_index.max_by(&:first).last
     end
@@ -141,13 +150,15 @@ module Caustics
     end
 
     def hit(ray, minimum, maximum)
-      offset = ray.origin - @center
-      half_b = offset.dot(ray.direction)
-      discriminant = half_b * half_b - ray.direction.dot(ray.direction) * (offset.dot(offset) - @radius * @radius)
+      origin, direction = ray.origin, ray.direction
+      x, y, z = origin.x - @center.x, origin.y - @center.y, origin.z - @center.z
+      half_b = x * direction.x + y * direction.y + z * direction.z
+      length_squared = direction.dot(direction)
+      discriminant = half_b * half_b - length_squared * (x * x + y * y + z * z - @radius * @radius)
       return unless discriminant >= 0
       offset_root = Math.sqrt(discriminant)
-      root = (-half_b - offset_root) / ray.direction.dot(ray.direction)
-      root = (-half_b + offset_root) / ray.direction.dot(ray.direction) unless root.between?(minimum, maximum)
+      root = (-half_b - offset_root) / length_squared
+      root = (-half_b + offset_root) / length_squared unless root.between?(minimum, maximum)
       return unless root.between?(minimum, maximum)
 
       point = ray.at(root)
@@ -200,20 +211,25 @@ module Caustics
     end
 
     def hit(ray, minimum, maximum)
-      h = ray.direction.cross(edge2)
-      determinant = edge1.dot(h)
+      origin, direction = ray.origin, ray.direction
+      dx, dy, dz = direction.x, direction.y, direction.z
+      ax, ay, az = @a.x, @a.y, @a.z
+      e1x, e1y, e1z = @b.x - ax, @b.y - ay, @b.z - az
+      e2x, e2y, e2z = @c.x - ax, @c.y - ay, @c.z - az
+      hx, hy, hz = dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x
+      determinant = e1x * hx + e1y * hy + e1z * hz
       return if determinant.abs < Float::EPSILON
 
       inverse = 1.0 / determinant
-      s = ray.origin - @a
-      u = inverse * s.dot(h)
+      sx, sy, sz = origin.x - ax, origin.y - ay, origin.z - az
+      u = inverse * (sx * hx + sy * hy + sz * hz)
       return unless u.between?(0.0, 1.0)
 
-      q = s.cross(edge1)
-      v = inverse * ray.direction.dot(q)
+      qx, qy, qz = sy * e1z - sz * e1y, sz * e1x - sx * e1z, sx * e1y - sy * e1x
+      v = inverse * (dx * qx + dy * qy + dz * qz)
       return unless v >= 0.0 && u + v <= 1.0
 
-      distance = inverse * edge2.dot(q)
+      distance = inverse * (e2x * qx + e2y * qy + e2z * qz)
       return unless distance.between?(minimum, maximum)
 
       outward = edge1.cross(edge2).normalize
@@ -391,10 +407,12 @@ module Caustics
 
     def hit(ray, minimum, maximum)
       rebuild_acceleration! if @bvh_objects != @objects
-      candidates = []
-      candidates << @bvh.hit(ray, minimum, maximum) if @bvh
-      candidates.concat(@unbounded_objects.filter_map { |object| object.hit(ray, minimum, maximum) })
-      candidates.compact.min_by(&:t)
+      closest = @bvh&.hit(ray, minimum, maximum)
+      @unbounded_objects.each do |object|
+        hit = object.hit(ray, minimum, maximum)
+        closest = hit if hit && (closest.nil? || hit.t < closest.t)
+      end
+      closest
     end
 
     def rebuild_acceleration!

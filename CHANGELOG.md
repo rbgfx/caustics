@@ -9,6 +9,7 @@
 - Reject non-finite camera vectors, object positions, and colors when the scene is built instead of failing during rendering.
 - Accept small triangles. Collinearity is now relative to the edge lengths.
 - Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
+- Speed up BVH construction and ray intersection without changing rendered pixels.
 
 ## [0.2.1] - 2026-09-26
 
