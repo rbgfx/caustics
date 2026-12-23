@@ -14,6 +14,8 @@
 - Run the command line tool with YJIT on Ruby 3.3 and later, which more than halves render times.
 - Follow the image proportions when the camera has no `aspect`. Images that are not 16:9 were stretched, so they will change.
 - Apply the output gamma in the `:rlsl_c` and `:metal` engines. Their images were darker than those of the Ruby engine.
+- Support light materials and depth of field in the `:rlsl_c` and `:metal` engines. They ignored `aperture` and the emission of Lambertian materials without an error.
+- Draw independent random numbers in the `:rlsl_c` and `:metal` engines. Correlated numbers left grid patterns and darkened surfaces lit by small lights, so images from these engines will change.
 - Report a Metaco version that is too old for the `:metal` engine instead of failing with `NoMethodError`.
 - Show image textures in their own colors. They were rendered too bright, so images that use them will change.
 - Add `--help` and `--version` to the command line, and report wrong arguments without a backtrace.

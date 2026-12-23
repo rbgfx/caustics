@@ -387,7 +387,7 @@ module Caustics
   end
 
   class Camera
-    attr_reader :origin, :horizontal, :vertical, :lower_left
+    attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius
     def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: nil, aperture: 0, focus_distance: 10)
       @origin = vec(from)
       raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up].all? { |value| vec(value).finite? }
@@ -778,12 +778,17 @@ module Caustics
     end
 
     module ShaderCodegen
+      # Shaders add the seed to the sample number as a 32-bit float.
+      SEEDS = 65_536
+
       module_function
+
       def generate(scene, max_objects: 500, camera: scene.camera)
         raise ArgumentError, "shader engine supports at most #{max_objects} objects" if scene.objects.length > max_objects
-        unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && object.material.kind == :lambertian }
-          raise UnsupportedError, "RLSL codegen supports spheres with constant-color Lambertian materials only"
+        unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && %i[lambertian light].include?(object.material.kind) }
+          raise UnsupportedError, "RLSL codegen supports spheres with constant-color Lambertian or light materials only"
         end
+        lights = scene.objects.select { |object| light?(object.material) }
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -791,14 +796,14 @@ module Caustics
           "sample = 0",
           "radiance = vec3(0.0, 0.0, 0.0)",
           "while sample < uniforms.spp",
-          "  jitter_x = fract(sin(frag_coord.x + sample + uniforms.seed + 1.0) * 43758.5453)",
-          "  jitter_y = fract(sin(frag_coord.y + sample + uniforms.seed + 2.0) * 43758.5453)",
+          "  depth = 0",
+          *random("  ", "jitter_x", 0),
+          *random("  ", "jitter_y", 1),
           "  sample_u = (frag_coord.x + jitter_x) / resolution.x",
           "  sample_v = (frag_coord.y + jitter_y) / resolution.y",
-          "  ray_origin = origin",
+          *lens(camera),
           "  ray_direction = #{vector(camera.lower_left)} + #{vector(camera.horizontal)} * sample_u + #{vector(camera.vertical)} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
-          "  depth = 0",
           "  while depth < uniforms.max_depth",
           "    closest = 1000000000.0",
           "    hit = false",
@@ -806,9 +811,11 @@ module Caustics
           "    hit_normal = vec3(0.0, 1.0, 0.0)",
           "    hit_color = vec3(0.0, 0.0, 0.0)"
         ]
+        lines << "    hit_light = false" if lights.any?
         scene.objects.each_with_index do |object, index|
           center = vector(object.center)
-          color = vector(object.material.color)
+          light = light?(object.material)
+          color = vector(light ? object.material.emission : object.material.color)
           lines.concat([
             "center_#{index} = #{center}",
             "offset_#{index} = ray_origin - center_#{index}",
@@ -826,19 +833,29 @@ module Caustics
             "    hit_point = ray_origin + ray_direction * root_#{index}",
             "    hit_normal = normalize(hit_point - center_#{index})",
             "    hit_color = #{color}",
+            *("    hit_light = #{light}" if lights.any?),
             "  end",
             "end"
           ])
         end
+        if lights.any?
+          lines.concat([
+            "    if hit_light",
+            "      radiance += throughput * hit_color",
+            "      depth = uniforms.max_depth"
+          ])
+        end
         lines.concat([
-          "    if hit",
+          lights.any? ? "    elsif hit" : "    if hit",
           "      if dot(ray_direction, hit_normal) > 0.0",
           "        hit_normal = hit_normal * -1.0",
           "      end",
-          "      scatter_x = fract(sin(frag_coord.x + sample + depth + uniforms.seed + 3.0) * 43758.5453) * 2.0 - 1.0",
-          "      scatter_y = fract(sin(frag_coord.y + sample + depth + uniforms.seed + 4.0) * 43758.5453) * 2.0 - 1.0",
-          "      scatter_z = fract(sin(frag_coord.x + frag_coord.y + sample + depth + uniforms.seed + 5.0) * 43758.5453) * 2.0 - 1.0",
-          "      scatter = normalize(vec3(scatter_x, scatter_y, scatter_z))",
+          *random("      ", "scatter_z", 2),
+          *random("      ", "scatter_turn", 3),
+          "      scatter_z = scatter_z * 2.0 - 1.0",
+          "      scatter_angle = scatter_turn * #{float(2 * Math::PI)}",
+          "      scatter_radius = sqrt(max(1.0 - scatter_z * scatter_z, 0.0))",
+          "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           "      ray_origin = hit_point",
           "      ray_direction = normalize(hit_normal + scatter)",
           "      throughput = throughput * hit_color",
@@ -857,6 +874,35 @@ module Caustics
         ])
         lines.join("\n")
       end
+
+      # Hashes the pixel, sample, bounce, and purpose of a random number without
+      # trigonometry, whose correlated values draw lines across the image.
+      def random(indent, name, purpose)
+        [
+          "#{name}_a = fract((frag_coord.x + #{float(purpose * 101)}) * 0.1031)",
+          "#{name}_b = fract((frag_coord.y + depth * 113.0) * 0.1031)",
+          "#{name}_c = fract((sample + uniforms.seed + 0.0) * 0.1031)",
+          "#{name}_d = #{name}_a * (#{name}_c + 31.32) + #{name}_b * (#{name}_b + 31.32) + #{name}_c * (#{name}_a + 31.32)",
+          "#{name} = fract((#{name}_a + #{name}_b + #{name}_d * 2.0) * (#{name}_c + #{name}_d))"
+        ].map { |line| indent + line }
+      end
+      private_class_method :random
+
+      def light?(material) = material.kind == :light || material.emission.dot(material.emission).positive?
+      private_class_method :light?
+
+      def lens(camera)
+        return ["  ray_origin = origin"] if camera.lens_radius.zero?
+
+        [
+          *random("  ", "lens_turn", 4),
+          *random("  ", "lens_area", 5),
+          "  lens_angle = lens_turn * #{float(2 * Math::PI)}",
+          "  lens_offset = sqrt(lens_area) * #{float(camera.lens_radius)}",
+          "  ray_origin = origin + #{vector(camera.right)} * (cos(lens_angle) * lens_offset) + #{vector(camera.up)} * (sin(lens_angle) * lens_offset)"
+        ]
+      end
+      private_class_method :lens
 
       def vector(value) = "vec3(#{value.to_a.map { |component| float(component) }.join(', ')})"
       private_class_method :vector
@@ -882,7 +928,7 @@ module Caustics
         builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
-        shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed)
+        shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS)
         rgba = bgra.bytes.each_slice(4).flat_map { |blue, green, red, alpha| [red, green, blue, alpha] }.pack("C*")
         Tessel::Image.from_rgba(width, height, rgba)
       end
@@ -905,7 +951,7 @@ module Caustics
           builder.uniforms { int :spp; int :max_depth; int :seed }
           builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
           shader = builder.build_metal_shader
-          shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed })
+          shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS })
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))
         rescue LoadError => error
           raise UnsupportedError, "Metaco and RLSL are required for the :metal engine: #{error.message}"

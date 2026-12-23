@@ -117,9 +117,11 @@ caustics render scenes/shader.rb --engine rlsl_c --size 400x225 --spp 2 --max-de
 caustics codegen scenes/shader.rb
 ~~~
 
-The <code>:rlsl_c</code> and <code>:metal</code> engines currently support
-constant-colored Lambertian spheres with deterministic sampling and bounce
-limits. The Metal engine requires a Metal-capable macOS host.
+The <code>:rlsl_c</code> and <code>:metal</code> engines support up to 500
+spheres with constant-colored Lambertian or light materials, and every camera
+option. They converge to the image of the Ruby engine, but draw different random
+numbers. Any other shape, material, or texture raises
+`Caustics::UnsupportedError`. The Metal engine requires a Metal-capable macOS host.
 
 ## Development
 

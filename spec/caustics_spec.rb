@@ -334,23 +334,38 @@ RSpec.describe Caustics do
     expect(Caustics.render(scene, width: 1, height: 1, spp: 1)[0, 0]).to eq([200, 128, 40, 255])
   end
 
-  it "renders the same brightness with the Ruby and RLSL engines" do
-    scene = Caustics::Scene.build do
+  it "renders the same image with the Ruby and RLSL engines" do
+    ball = Caustics::Scene.build do
       camera(from: [0, 0, 3], to: [0, 0, 0], fov: 40)
       sphere(center: [0, 0, 0], radius: 1, material: lambertian([0.2, 0.4, 0.6]))
     end
-    cache = ENV["XDG_CACHE_HOME"]
-    means = Dir.mktmpdir do |directory|
-      ENV["XDG_CACHE_HOME"] = directory
-      %i[ruby rlsl_c].map do |engine|
-        pixels = Caustics.render(scene, width: 16, height: 16, spp: 16, engine: engine).bytes.bytes.each_slice(4).to_a
-        pixels.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) }
-      end
-    ensure
-      ENV["XDG_CACHE_HOME"] = cache
+    blurred = Caustics::Scene.build do
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40, aperture: 1.5, focus_distance: 1.5)
+      sphere(center: [0, 0, 0], radius: 1, material: lambertian([0.1, 0.1, 0.1]))
     end
+    lit = Caustics::Scene.build do
+      background(sky: false)
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [0, 0, -3], radius: 2.5, material: lambertian([0.9, 0.5, 0.2]))
+      sphere(center: [0, 0, 20], radius: 15, material: diffuse_light([0.8, 0.8, 0.8]))
+      sphere(center: [-0.9, 0.9, 0], radius: 0.3, material: diffuse_light([4, 0, 0.5]))
+      sphere(center: [0.9, 0.9, 0], radius: 0.3, material: diffuse_light([0, 0, 0]))
+    end
+    cache = ENV["XDG_CACHE_HOME"]
+    [ball, blurred, lit].each do |scene|
+      quarters = Dir.mktmpdir do |directory|
+        ENV["XDG_CACHE_HOME"] = directory
+        [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|
+          pixels = Caustics.render(scene, width: 16, height: 16, spp: spp, engine: engine).bytes.bytes.each_slice(4).to_a
+          rows = pixels.each_slice(16).each_slice(8).flat_map { |half| [half.flat_map { |row| row.first(8) }, half.flat_map { |row| row.last(8) }] }
+          rows.flat_map { |quarter| quarter.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) } }
+        end
+      ensure
+        ENV["XDG_CACHE_HOME"] = cache
+      end
 
-    means.transpose.each { |ruby, shader| expect(shader).to be_within(5).of(ruby) }
+      quarters.transpose.each { |ruby, shader| expect(shader).to be_within(6).of(ruby) }
+    end
   end
 
   it "asks for a newer Metaco when it cannot read pixels" do
