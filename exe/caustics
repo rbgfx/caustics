@@ -4,6 +4,8 @@
 require "optparse"
 require "caustics"
 
+RubyVM::YJIT.enable if defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
 command = ARGV.shift
 unless %w[render bench codegen preview].include?(command)
   warn "usage: caustics render|bench|codegen|preview SCENE.rb [--size WxH] [--spp N] [--workers N] [--engine NAME,...] [--progress-gif] [-o FILE]"

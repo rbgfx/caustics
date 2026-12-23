@@ -97,47 +97,105 @@ module Caustics
     end
   end
 
+  # Nodes are stored depth first. A ray that misses a box skips to the node after its subtree.
   class BvhNode
     attr_reader :box
 
-    def initialize(objects, boxes = nil)
+    def initialize(objects)
       raise ArgumentError, "BVH needs at least one object" if objects.empty?
 
-      boxes ||= objects.each_with_object({}.compare_by_identity) { |object, result| result[object] = object.bounding_box }
-
-      if objects.length == 1
-        @left = @right = objects.first
-        @box = boxes[@left]
-        return
-      end
-
-      axis = longest_axis(objects.map { |object| boxes[object] })
-      sorted = objects.sort_by { |object| boxes[object].minimum.to_a[axis] + boxes[object].maximum.to_a[axis] }
-      midpoint = sorted.length / 2
-      @left = sorted.take(midpoint)
-      @right = sorted.drop(midpoint)
-      @left = @left.length == 1 ? @left.first : BvhNode.new(@left, boxes)
-      @right = @right.length == 1 ? @right.first : BvhNode.new(@right, boxes)
-      @box = Aabb.around(boxes[@left] || @left.box, boxes[@right] || @right.box)
+      @bounds = []
+      @objects = []
+      @skips = []
+      boxes = objects.each_with_object({}.compare_by_identity) { |object, result| result[object] = object.bounding_box }
+      @box = build(objects, boxes)
     end
 
     def hit(ray, minimum, maximum)
-      return unless @box.hit?(ray, minimum, maximum)
+      origin, direction = ray.origin, ray.direction
+      ox, oy, oz = origin.x, origin.y, origin.z
+      dx, dy, dz = direction.x, direction.y, direction.z
+      ix = 1.0 / dx unless dx.abs < Float::EPSILON
+      iy = 1.0 / dy unless dy.abs < Float::EPSILON
+      iz = 1.0 / dz unless dz.abs < Float::EPSILON
+      bounds, objects, skips = @bounds, @objects, @skips
+      count = objects.length
+      closest = nil
+      index = 0
+      while index < count
+        if (object = objects[index])
+          if (hit = object.hit(ray, minimum, maximum))
+            closest = hit
+            maximum = hit.t
+          end
+          index += 1
+          next
+        end
 
-      left_hit = @left.hit(ray, minimum, maximum)
-      right_limit = left_hit ? left_hit.t : maximum
-      right_hit = @right.equal?(@left) ? nil : @right.hit(ray, minimum, right_limit)
-      right_hit || left_hit
+        near, far = minimum, maximum
+        offset = index * 6
+        lower, upper = bounds[offset], bounds[offset + 3]
+        if ix
+          first, last = (lower - ox) * ix, (upper - ox) * ix
+          first, last = last, first if ix < 0
+          near = first if first > near
+          far = last if last < far
+        elsif ox < lower || ox > upper
+          far = -Float::INFINITY
+        end
+        if far >= near
+          lower, upper = bounds[offset + 1], bounds[offset + 4]
+          if iy
+            first, last = (lower - oy) * iy, (upper - oy) * iy
+            first, last = last, first if iy < 0
+            near = first if first > near
+            far = last if last < far
+          elsif oy < lower || oy > upper
+            far = -Float::INFINITY
+          end
+          if far >= near
+            lower, upper = bounds[offset + 2], bounds[offset + 5]
+            if iz
+              first, last = (lower - oz) * iz, (upper - oz) * iz
+              first, last = last, first if iz < 0
+              near = first if first > near
+              far = last if last < far
+            elsif oz < lower || oz > upper
+              far = -Float::INFINITY
+            end
+          end
+        end
+        index = far >= near ? index + 1 : skips[index]
+      end
+      closest
     end
 
     def bounding_box = @box
 
     private
 
-    def longest_axis(boxes)
-      bounds = boxes.reduce { |left, right| Aabb.around(left, right) }
-      lengths = bounds.maximum.to_a.zip(bounds.minimum.to_a).map { |max, min| max - min }
-      lengths.each_with_index.max_by(&:first).last
+    def build(objects, boxes)
+      node = @objects.length
+      @objects << nil
+      box = objects.map { |object| boxes[object] }.reduce { |left, right| Aabb.around(left, right) }
+      @bounds.concat(box.minimum.to_a, box.maximum.to_a)
+      children = objects.length == 1 ? [objects] : split(objects, boxes, box)
+      children.each { |child| child.length == 1 ? add_leaf(child.first) : build(child, boxes) }
+      @skips[node] = @objects.length
+      box
+    end
+
+    def add_leaf(object)
+      @objects << object
+      @bounds.concat([nil] * 6)
+    end
+
+    def split(objects, boxes, box)
+      lengths = box.maximum.to_a.zip(box.minimum.to_a).map { |max, min| max - min }
+      axis = lengths.each_with_index.max_by(&:first).last
+      sorted = objects.sort_by { |object| boxes[object].minimum.to_a[axis] + boxes[object].maximum.to_a[axis] }
+      midpoint = sorted.length / 2
+      [sorted.take(midpoint), sorted.drop(midpoint)]
     end
   end
 
@@ -158,8 +216,8 @@ module Caustics
       return unless discriminant >= 0
       offset_root = Math.sqrt(discriminant)
       root = (-half_b - offset_root) / length_squared
-      root = (-half_b + offset_root) / length_squared unless root.between?(minimum, maximum)
-      return unless root.between?(minimum, maximum)
+      root = (-half_b + offset_root) / length_squared unless root >= minimum && root <= maximum
+      return unless root >= minimum && root <= maximum
 
       point = ray.at(root)
       outward = (point - @center) / @radius
@@ -223,14 +281,14 @@ module Caustics
       inverse = 1.0 / determinant
       sx, sy, sz = origin.x - ax, origin.y - ay, origin.z - az
       u = inverse * (sx * hx + sy * hy + sz * hz)
-      return unless u.between?(0.0, 1.0)
+      return unless u >= 0.0 && u <= 1.0
 
       qx, qy, qz = sy * e1z - sz * e1y, sz * e1x - sx * e1z, sx * e1y - sy * e1x
       v = inverse * (dx * qx + dy * qy + dz * qz)
       return unless v >= 0.0 && u + v <= 1.0
 
       distance = inverse * (e2x * qx + e2y * qy + e2z * qz)
-      return unless distance.between?(minimum, maximum)
+      return unless distance >= minimum && distance <= maximum
 
       outward = edge1.cross(edge2).normalize
       front_face = ray.direction.dot(outward).negative?
@@ -261,7 +319,9 @@ module Caustics
     end
 
     def hit(ray, minimum, maximum)
-      @triangles.filter_map { |triangle| triangle.hit(ray, minimum, maximum) }.min_by(&:t)
+      first = @triangles[0].hit(ray, minimum, maximum)
+      second = @triangles[1].hit(ray, minimum, maximum)
+      first && second ? (second.t < first.t ? second : first) : first || second
     end
 
     def bounding_box
