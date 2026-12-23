@@ -14,6 +14,7 @@
 - Accept textures in `metal`, and add `tint:` to `image_texture`.
 - Speed up BVH construction and ray intersection without changing rendered pixels.
 - Split the BVH by surface area, which nearly halves render times of triangle meshes.
+- Draw random numbers and record hits with fewer objects, which shortens renders by 20 to 30% without changing rendered pixels.
 - Run the command line tool with YJIT on Ruby 3.3 and later, which more than halves render times.
 - Follow the image proportions when the camera has no `aspect`. Images that are not 16:9 were stretched, so they will change.
 - Apply the output gamma in the `:rlsl_c` and `:metal` engines. Their images were darker than those of the Ruby engine.

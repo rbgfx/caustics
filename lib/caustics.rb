@@ -30,9 +30,12 @@ module Caustics
     def self.random(rng, min: 0.0, max: 1.0) = new(rng.rand(min...max), rng.rand(min...max), rng.rand(min...max))
     def self.random_unit(rng)
       loop do
-        value = new(rng.rand(-1.0...1.0), rng.rand(-1.0...1.0), rng.rand(-1.0...1.0))
-        next if value.dot(value) >= 1 || value.near_zero?
-        return value.normalize
+        x, y, z = rng.rand * 2 - 1, rng.rand * 2 - 1, rng.rand * 2 - 1
+        square = x * x + y * y + z * z
+        next if square >= 1 || square.zero?
+
+        scale = 1.0 / Math.sqrt(square)
+        return new(x * scale, y * scale, z * scale)
       end
     end
     def reflect(normal) = self - normal * 2 * dot(normal)
@@ -47,7 +50,12 @@ module Caustics
   Ray = Struct.new(:origin, :direction) do
     def at(distance) = origin + direction * distance
   end
-  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv, keyword_init: true)
+  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv) do
+    # Much faster than keyword_init: true, which builds a hash for every hit.
+    def initialize(point: nil, normal: nil, t: nil, front_face: nil, material: nil, uv: nil)
+      super(point, normal, t, front_face, material, uv)
+    end
+  end
 
   class Aabb
     attr_reader :minimum, :maximum
@@ -275,13 +283,14 @@ module Caustics
   end
 
   class Triangle
-    attr_reader :a, :b, :c, :material
+    attr_reader :a, :b, :c, :material, :normal
 
     def initialize(a:, b:, c:, material:, normals: nil, uvs: nil)
       @a, @b, @c, @material = a, b, c, material
       @normals, @uvs = normals, uvs
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
+      @normal = (b - a).cross(c - a).normalize
     end
 
     def smooth? = !@normals.nil?
@@ -314,9 +323,8 @@ module Caustics
       distance = inverse * (e2x * qx + e2y * qy + e2z * qz)
       return unless distance >= minimum && distance <= maximum
 
-      outward = edge1.cross(edge2).normalize
-      front_face = ray.direction.dot(outward).negative?
-      normal = front_face ? outward : -outward
+      front_face = ray.direction.dot(@normal).negative?
+      normal = front_face ? @normal : -@normal
       normal = smooth_normal(normal, u, v) if @normals
       Hit.new(point: ray.at(distance), normal: normal, t: distance,
               front_face: front_face, material: @material, uv: @uvs && interpolate(@uvs, u, v))
@@ -330,9 +338,6 @@ module Caustics
     end
 
     private
-
-    def edge1 = @b - @a
-    def edge2 = @c - @a
 
     def interpolate(values, u, v)
       values[0].zip(values[1], values[2]).map { |a, b, c| a * (1.0 - u - v) + b * u + c * v }
@@ -451,8 +456,8 @@ module Caustics
 
     def random_disk(rng)
       loop do
-        point = Vec3.new(rng.rand(-1.0...1.0), rng.rand(-1.0...1.0), 0)
-        return point if point.dot(point) < 1
+        x, y = rng.rand * 2 - 1, rng.rand * 2 - 1
+        return Vec3.new(x, y, 0) if x * x + y * y < 1
       end
     end
 
@@ -648,9 +653,8 @@ module Caustics
     def decode(byte) = (byte / 255.0)**2
   end
 
-  class Rng
-    def initialize(seed = 42) = (@random = Random.new(seed))
-    def rand(*args) = @random.rand(*args)
+  class Rng < Random
+    def initialize(seed = 42) = super
   end
 
   class Perlin
