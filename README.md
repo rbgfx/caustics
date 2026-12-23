@@ -18,6 +18,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 ## Features
 
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
+- OBJ and glTF models with their materials, through optional Riggle.
 - Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - Process-parallel rendering where <code>fork</code> is available.
@@ -89,33 +90,52 @@ Caustics.render(scene, width: 320, height: 180, workers: 4,
 The camera follows the proportions of the image. Pass `aspect:` to `camera` to
 fix them instead.
 
-Add an indexed triangle mesh with `mesh`. Positions can be arrays or point
-objects that respond to `to_a`, so a mesh loaded by
-[Riggle](https://github.com/rbgfx/riggle) works directly. Triangles without area
-are skipped:
+Add an OBJ or glTF model with `model`. It places every mesh of the file with its
+colors, textures, metals, and lamps. This needs the optional
+[Riggle](https://github.com/rbgfx/riggle) gem in a version newer than 0.1.2:
+
+~~~ruby
+SCENE = Caustics::Scene.build do
+  camera from: [0, 3, 8], to: [0, 1, 0], fov: 40
+  model "room.glb"
+end
+~~~
+
+Pass a loaded Riggle scene instead of a path to choose how to load the file, to
+render one pose of an animation, or to use a camera of the file:
 
 ~~~ruby
 require "riggle"
 
-primitive = Riggle.load("model.obj").meshes.first.primitives.first
-scene.mesh positions: primitive.positions, indices: primitive.indices,
-           material: scene.lambertian([0.7, 0.7, 0.7])
+room = Riggle.load("room.glb", normals: :smooth)
+view = room.cameras.first
+scene = Caustics::Scene.build do
+  camera from: view.position, to: view.target, up: view.up, fov: view.fov * 180 / Math::PI
+  model room
+end
 ~~~
 
-Pass `normals:` for smooth shading and `uvs:` to wrap an image texture around the
-mesh, one entry per position:
+`model "statue.obj", material: dielectric(1.5)` replaces the materials of the file.
+Transparency, vertex colors, and textures for roughness or emission are ignored.
+A model texture that is missing or that
+[Tessel](https://github.com/rbgfx/tessel) cannot decode leaves its material in one
+color.
+
+Add your own triangles with `mesh`. Positions can be arrays or point objects that
+respond to `to_a`. Pass `normals:` for smooth shading and `uvs:` to wrap an image
+texture around the mesh, one entry per position. Triangles without area are
+skipped:
 
 ~~~ruby
-primitive = Riggle.load("model.glb").meshes.first.primitives.first
-texture = scene.image_texture(primitive.material.base_color_texture.image)
-scene.mesh positions: primitive.positions, indices: primitive.indices,
-           normals: primitive.normals, uvs: primitive.uvs,
-           material: scene.lambertian(texture)
+scene.mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: [0, 1, 2, 0, 2, 3],
+           uvs: [[0, 1], [1, 1], [1, 0], [0, 0]],
+           material: scene.lambertian(scene.image_texture("poster.png"))
 ~~~
 
-UV coordinates start at the top left of the image, as in glTF. Riggle 0.1.2 and
-older count the `v` of OBJ files from the bottom, so pass `[u, 1 - v]` with
-those versions. Without `uvs:`, and on every
+`metal` accepts textures too. `image_texture` multiplies the image by an optional
+`tint:` color.
+
+UV coordinates start at the top left of the image, as in glTF. Without `uvs:`, and on every
 other shape, an image texture is projected along the Y axis with `scale` pixels
 per unit.
 

@@ -235,6 +235,63 @@ RSpec.describe Caustics do
     expect(look.call(0.5, 0.5, from: -3).first).to eq([-0.447214, 0.0, -0.894427])
   end
 
+  it "adds the triangles of a model with matching materials" do
+    corner = Struct.new(:x, :y, :z)
+    texture = Struct.new(:image, :path, keyword_init: true)
+    look = Struct.new(:base_color_factor, :base_color_texture, :metallic, :roughness, :metallic_roughness_texture, :emissive, :emissive_texture, keyword_init: true)
+    part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :material, keyword_init: true)
+    primitive = lambda do |material, mode: :triangles|
+      part.new(mode: mode, positions: [corner.new(0, 0, 0), corner.new(1, 0, 0), corner.new(0, 1, 0)], indices: [0, 1, 2], uvs: [[0, 0]] * 3, material: material)
+    end
+    gray = [0.5, 0.25, 1, 1]
+    image = Tessel::Image.from_rgba(1, 1, [255, 0, 255, 255].pack("C4"))
+    ref = texture.new(image: image)
+    directory = Dir.mktmpdir
+    path = File.join(directory, "file.png")
+    Tessel::Image.from_rgba(1, 1, [0, 255, 0, 255].pack("C4")).write(path)
+    primitives = [
+      primitive.call(look.new(base_color_factor: gray, metallic: 0, roughness: 1, emissive: [0, 0, 0])),
+      primitive.call(look.new(base_color_factor: gray), mode: :lines),
+      primitive.call(look.new(base_color_factor: gray, metallic: 1, roughness: 0.5)),
+      primitive.call(look.new(base_color_factor: gray, metallic: 1, roughness: 0.5, metallic_roughness_texture: ref)),
+      primitive.call(look.new(base_color_factor: gray, base_color_texture: ref, metallic: 1, roughness: 0)),
+      primitive.call(look.new(base_color_factor: gray, base_color_texture: texture.new(path: path))),
+      primitive.call(look.new(base_color_factor: gray, emissive: [3, 2, 1])),
+      primitive.call(look.new(base_color_factor: gray, emissive: [1, 1, 1], emissive_texture: ref)),
+      primitive.call(nil)
+    ]
+    source = Struct.new(:world_primitives).new(primitives)
+    scene = Caustics::Scene.new
+    triangles = scene.model(source)
+    toward = Caustics::Ray.new(Caustics::Vec3.new(0.2, 0.2, 1), Caustics::Vec3.new(0, 0, -1))
+    seen = triangles.map do |triangle|
+      material = triangle.material
+      next material.emission.to_a if material.kind == :light
+
+      [material.kind, material.fuzz, material.scatter(toward, triangle.hit(toward, 0.001, 10), Caustics::Rng.new(1)).last.to_a]
+    end
+
+    expect(scene.objects).to eq(triangles)
+    expect(seen).to eq([
+      [:lambertian, 0, [0.5, 0.25, 1]],
+      [:metal, 0.25, [0.5, 0.25, 1]],
+      [:lambertian, 0, [0.5, 0.25, 1]],
+      [:metal, 0, [0.5, 0, 1]],
+      [:lambertian, 0, [0, 0.25, 0]],
+      [3, 2, 1],
+      [:lambertian, 0, [0.5, 0.25, 1]],
+      [:lambertian, 0, [0.5, 0.5, 0.5]]
+    ])
+
+    glass = scene.dielectric(1.5)
+    expect(scene.model(source, material: glass).map(&:material)).to all(be(glass))
+    missing = Struct.new(:world_primitives).new([primitive.call(look.new(base_color_factor: gray, base_color_texture: texture.new(path: "missing.png")))])
+    expect { expect(scene.model(missing).first.material.color.to_a).to eq([0.5, 0.25, 1]) }.to output(/skipped a model texture.*missing\.png/).to_stderr
+    expect { scene.model(Object.new) }.to raise_error(Caustics::UnsupportedError, /world_primitives/)
+  ensure
+    FileUtils.remove_entry(directory) if directory
+  end
+
   it "rejects mesh normals and UVs that do not fit the positions" do
     scene = Caustics::Scene.new
     material = scene.lambertian([1, 1, 1])

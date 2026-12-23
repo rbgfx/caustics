@@ -362,7 +362,7 @@ module Caustics
         [Ray.new(hit.point, direction), color_at(hit)]
       when :metal
         direction = ray.direction.normalize.reflect(hit.normal) + Vec3.random_unit(rng) * @fuzz
-        direction.dot(hit.normal).positive? ? [Ray.new(hit.point, direction), @color] : nil
+        direction.dot(hit.normal).positive? ? [Ray.new(hit.point, direction), color_at(hit)] : nil
       when :dielectric
         ratio = hit.front_face ? 1.0 / @index : @index
         incoming = ray.direction.normalize
@@ -504,6 +504,18 @@ module Caustics
       triangles.each { |triangle| add_object(triangle) }
     end
 
+    # Accepts a path or a loaded Riggle scene, which keeps its current pose.
+    def model(source, material: nil)
+      source = load_model(source) if source.is_a?(String) || source.respond_to?(:to_path)
+      raise UnsupportedError, "models require a Riggle version with Scene#world_primitives" unless source.respond_to?(:world_primitives)
+
+      materials = Hash.new { |cache, key| cache[key] = model_material(key) }.compare_by_identity
+      source.world_primitives.select { |primitive| primitive.mode == :triangles }.flat_map do |primitive|
+        mesh(positions: primitive.positions, indices: primitive.indices, normals: primitive.normals, uvs: primitive.uvs,
+             material: material || materials[primitive.material])
+      end
+    end
+
     def hit(ray, minimum, maximum)
       rebuild_acceleration! if @bvh_objects != @objects
       closest = @bvh&.hit(ray, minimum, maximum)
@@ -520,17 +532,43 @@ module Caustics
       @bvh_objects = @objects.dup
     end
     def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: color.respond_to?(:value) ? color : vec(color), kind: :lambertian)
-    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: vec(color), fuzz: fuzz, kind: :metal)
+    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz, kind: :metal)
     def dielectric(index = 1.5) = Material.new(index: index, kind: :dielectric)
     def diffuse_light(color) = Material.new(emission: vec(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
-    def image_texture(source, scale: 1) = source.is_a?(Tessel::Image) ? ImageTexture.new(image: source, scale: scale) : ImageTexture.from_file(source, scale: scale)
+    def image_texture(source, scale: 1, tint: [1, 1, 1]) = ImageTexture.new(image: source.is_a?(Tessel::Image) ? source : Tessel.read(source), scale: scale, tint: vec(tint))
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
 
     private
 
     def vec(value)
       value.is_a?(Vec3) ? value : Vec3.new(*value)
+    end
+
+    def load_model(path)
+      require "riggle"
+      Riggle.load(path)
+    rescue LoadError => error
+      raise UnsupportedError, "Riggle is required to load models: #{error.message}"
+    end
+
+    def model_material(source)
+      return lambertian unless source
+      return diffuse_light(source.emissive) if source.emissive&.any?(&:positive?) && !source.emissive_texture
+
+      color = model_color(source)
+      metallic = source.metallic.to_f >= 0.5 && !source.metallic_roughness_texture
+      metallic ? metal(color, fuzz: source.roughness**2) : lambertian(color)
+    end
+
+    def model_color(source)
+      factor = source.base_color_factor.first(3)
+      texture = source.base_color_texture
+      image = texture&.image || texture&.path
+      image ? image_texture(image, tint: factor) : factor
+    rescue SystemCallError, Tessel::UnsupportedError => error
+      warn "Caustics: skipped a model texture: #{error.message}"
+      factor
     end
 
     def vertex_values(values, name, count, size)
@@ -562,8 +600,8 @@ module Caustics
   end
 
   class ImageTexture
-    def initialize(image:, scale: 1)
-      @image, @scale = image, Float(scale)
+    def initialize(image:, scale: 1, tint: Vec3.new(1, 1, 1))
+      @image, @scale, @tint = image, Float(scale), tint
       raise ArgumentError, "image texture scale must be positive" unless @scale.positive?
     end
 
@@ -580,7 +618,7 @@ module Caustics
       return Vec3.new(0, 0, 0) if @image.width.zero? || @image.height.zero?
 
       red, green, blue, = @image[x.floor % @image.width, y.floor % @image.height]
-      Vec3.new(decode(red), decode(green), decode(blue))
+      Vec3.new(decode(red) * @tint.x, decode(green) * @tint.y, decode(blue) * @tint.z)
     end
 
     # Undoes the square root that the renderer applies to its output.
