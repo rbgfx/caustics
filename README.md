@@ -60,7 +60,8 @@ caustics render scenes/weekend.rb --size 400x225 --spp 16 --progress-gif -o prog
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
 
-`caustics --help` lists every option.
+`caustics --help` lists every option. In a terminal, `render` shows the progress
+and the remaining time of the Ruby engine.
 
 `--progress-gif` writes a cumulative frame after every sample. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use it.
 
@@ -75,6 +76,14 @@ scene = Caustics::Scene.build do
 end
 
 Caustics.render(scene, width: 320, height: 180, spp: 16, workers: 4).write("out.png")
+~~~
+
+Pass `progress:` to follow a long render. It is called with the number of
+finished rows and the number of all rows:
+
+~~~ruby
+Caustics.render(scene, width: 320, height: 180, workers: 4,
+                progress: ->(completed, total) { puts "#{completed}/#{total}" })
 ~~~
 
 The camera follows the proportions of the image. Pass `aspect:` to `camera` to

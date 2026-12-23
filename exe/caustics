@@ -58,6 +58,22 @@ load path
 scene = defined?(SCENE) ? SCENE : $scene
 abort "caustics: scene file must assign SCENE or $scene" unless scene
 
+progress = if $stderr.tty?
+  clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+  started = clock.call
+  shown = -Float::INFINITY
+  lambda do |completed, total|
+    now = clock.call
+    if completed == total
+      $stderr.print("\r#{" " * 40}\r")
+    elsif now - shown >= 0.2
+      shown = now
+      left = ((now - started) * (total - completed) / completed).ceil
+      $stderr.print(format("\rcaustics: %d%%, %d:%02d left", completed * 100 / total, *left.divmod(60)).ljust(41))
+    end
+  end
+end
+
 begin
   case command
   when "render"
@@ -74,11 +90,12 @@ begin
           sample = Caustics.render(scene, width: size[0], height: size[1], spp: 1, max_depth: max_depth,
                                    workers: workers, seed: seed + accumulator.samples, engine: engines.first)
           writer.add(accumulator.add(sample), delay: Rational(1, 10))
+          progress&.call(accumulator.samples, spp)
         end
       end
     else
       Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
-                      workers: workers, seed: seed, engine: engines.first).write(output)
+                      workers: workers, seed: seed, engine: engines.first, progress: progress).write(output)
     end
     puts output
   when "bench"

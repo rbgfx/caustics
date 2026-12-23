@@ -668,6 +668,7 @@ module Caustics
       scene.rebuild_acceleration!
       camera = scene.camera.for_size(width, height)
       y_range.each do |y|
+        row = "".b
         (0...width).each do |x|
           rng = Rng.new(seed ^ ((y * width + x) * 0x9e37_79b9))
           color = Vec3.new
@@ -676,8 +677,9 @@ module Caustics
             color += trace(ray, scene, rng, max_depth)
           end
           color = color / spp
-          data << [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
+          row << [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
         end
+        block_given? ? yield(row) : data << row
         progress.call(y + 1, height) if progress
       end
       data
@@ -738,8 +740,9 @@ module Caustics
           reader, writer = IO.pipe
           pid = Process.fork do
             reader.close
+            writer.sync = true
             begin
-              writer.write(Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed))
+              Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed) { |row| writer.write(row) }
               writer.close
               exit! 0
             rescue StandardError
@@ -750,24 +753,27 @@ module Caustics
           writer.close
           children << [reader, pid, range]
         end
-        completed = 0
-        readers = children.map do |reader, pid, range|
-          Thread.new { [reader.read, reader, pid, range] }
-        end
-        parts = readers.map do |thread|
-          bytes, reader, pid, range = thread.value
-          reader.close
-          _, status = Process.waitpid2(pid)
-          raise Error, "render worker failed" unless status.success? && bytes.bytesize == range.size * width * 4
-          completed += 1
-          progress.call(completed, jobs.length) if progress
-          bytes
-        end
         row_size = width * 4
+        parts = children.map { "".b }
+        pending = children.map(&:first)
+        completed = 0
+        until pending.empty?
+          IO.select(pending).first.each do |reader|
+            parts[children.index { |child| child.first == reader }] << reader.readpartial(65_536)
+          rescue EOFError
+            pending -= [reader]
+          end
+          rows = parts.sum { |bytes| bytes.bytesize / row_size }
+          progress.call(rows, height) if progress && rows > completed
+          completed = rows
+        end
+        children.zip(parts) do |(_reader, pid, range), bytes|
+          _, status = Process.waitpid2(pid)
+          raise Error, "render worker failed" unless status.success? && bytes.bytesize == range.size * row_size
+        end
         data = Array.new(height) { |y| parts[y % count].byteslice(y / count * row_size, row_size) }.join
         Tessel::Image.from_rgba(width, height, data)
       ensure
-        readers&.each(&:join)
         children&.each do |reader, pid, _range|
           reader.close unless reader.closed?
           Process.waitpid(pid)

@@ -20,6 +20,8 @@
 - Report a Metaco version that is too old for the `:metal` engine instead of failing with `NoMethodError`.
 - Show image textures in their own colors. They were rendered too bright, so images that use them will change.
 - Add `--help` and `--version` to the command line, and report wrong arguments without a backtrace.
+- Show the progress and the remaining time of `caustics render` in a terminal.
+- Call `progress` for finished rows when several workers render, as with one worker. It was called once per worker, and all workers finish at about the same time.
 - Reject an unknown output format or a missing output directory before rendering instead of after it.
 - Interleave rows between render workers so that every worker gets a similar amount of work.
 

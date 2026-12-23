@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "open3"
+require "pty"
 require "rbconfig"
 require "tmpdir"
 require "flipbook"
@@ -271,12 +272,39 @@ RSpec.describe Caustics do
     end
   end
 
-  it "reports completed parallel tiles" do
-    scene = Caustics::Scene.new
-    progress = []
-    Caustics.render(scene, width: 4, height: 4, spp: 1, workers: 2, progress: ->(completed, total) { progress << [completed, total] })
+  it "reports completed rows with any number of workers" do
+    [1, 3].each do |workers|
+      progress = []
+      Caustics.render(Caustics::Scene.new, width: 4, height: 5, spp: 1, workers: workers, progress: ->(completed, total) { progress << [completed, total] })
 
-    expect(progress).to eq([[1, 2], [2, 2]])
+      expect(progress.map(&:last).uniq).to eq([5])
+      expect(progress.map(&:first)).to eq(progress.map(&:first).uniq.sort)
+      expect(progress.last).to eq([5, 5])
+    end
+  end
+
+  it "fails when a render worker fails" do
+    scene = Caustics::Scene.new
+    allow(scene).to receive(:hit).and_raise("broken")
+
+    expect { Caustics.render(scene, width: 4, height: 4, workers: 2) }.to raise_error(Caustics::Error, /render worker failed/)
+  end
+
+  it "shows the progress of a render in a terminal only" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      output = File.join(directory, "out.png")
+      command = [RbConfig.ruby, "exe/caustics", "render", File.join(root, "scenes", "shader.rb"), "--size", "8x8", "-o", output]
+      terminal = +""
+      PTY.spawn(*command, chdir: root) do |reader, _writer, pid|
+        loop { terminal << reader.readpartial(4096) }
+      rescue EOFError, Errno::EIO
+        Process.wait(pid)
+      end
+
+      expect(terminal).to match(/\rcaustics: 12%, \d+:\d\d left +.*\r +\r#{Regexp.escape(output)}\r\n\z/)
+      expect(Open3.capture3(*command, chdir: root).first(2)).to eq(["#{output}\n", ""])
+    end
   end
 
   it "handles one-pixel images and rejects unsupported shader materials" do
