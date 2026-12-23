@@ -665,6 +665,9 @@ module Caustics
         end
         lines.concat([
           "    if hit",
+          "      if dot(ray_direction, hit_normal) > 0.0",
+          "        hit_normal = hit_normal * -1.0",
+          "      end",
           "      scatter_x = fract(sin(frag_coord.x + sample + depth + uniforms.seed + 3.0) * 43758.5453) * 2.0 - 1.0",
           "      scatter_y = fract(sin(frag_coord.y + sample + depth + uniforms.seed + 4.0) * 43758.5453) * 2.0 - 1.0",
           "      scatter_z = fract(sin(frag_coord.x + frag_coord.y + sample + depth + uniforms.seed + 5.0) * 43758.5453) * 2.0 - 1.0",

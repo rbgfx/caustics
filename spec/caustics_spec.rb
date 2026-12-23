@@ -176,6 +176,7 @@ RSpec.describe Caustics do
     expect(source).to include("center_0 = vec3(0.000000000, 0.000000000, 0.000000000)")
     expect(source).to include("color")
     expect(source).to include("while sample < uniforms.spp")
+    expect(source).to match(/if dot\(ray_direction, hit_normal\) > 0\.0\s+hit_normal = hit_normal \* -1\.0/)
   end
 
   it "uses checker textures as diffuse material colors" do
