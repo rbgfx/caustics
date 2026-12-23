@@ -375,6 +375,20 @@ module Caustics
       add_object(Quad.new(a: vec(a), b: vec(b), c: vec(c), d: vec(d), material: material))
     end
 
+    def mesh(positions:, indices:, material:)
+      raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
+      unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }
+        raise ArgumentError, "mesh index out of range"
+      end
+
+      points = positions.map { |position| vec(position) }
+      triangles = indices.each_slice(3).filter_map do |corners|
+        a, b, c = points.values_at(*corners)
+        Triangle.new(a: a, b: b, c: c, material: material) unless Triangle.collinear?(a, b, c)
+      end
+      triangles.each { |triangle| add_object(triangle) }
+    end
+
     def hit(ray, minimum, maximum)
       rebuild_acceleration! if @bvh_objects != @objects
       candidates = []

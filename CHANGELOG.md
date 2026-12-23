@@ -8,6 +8,7 @@
 - Round accumulated samples instead of truncating them, so previews and progress GIFs no longer lose a color level.
 - Reject non-finite camera vectors, object positions, and colors when the scene is built instead of failing during rendering.
 - Accept small triangles. Collinearity is now relative to the edge lengths.
+- Add `Scene#mesh` to add an indexed triangle mesh, such as one loaded by Riggle.
 
 ## [0.2.1] - 2026-09-26
 

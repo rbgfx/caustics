@@ -158,6 +158,25 @@ RSpec.describe Caustics do
     end
   end
 
+  it "adds indexed meshes as triangles" do
+    positions = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]].freeze
+    quad = Caustics::Scene.build { quad a: positions[0], b: positions[1], c: positions[2], d: positions[3], material: lambertian }
+    mesh = Caustics::Scene.build { mesh positions: positions, indices: [0, 1, 2, 0, 2, 3, 1, 1, 2], material: lambertian }
+
+    expect(mesh.objects.length).to eq(2)
+    images = [quad, mesh].map { |scene| Caustics.render(scene, width: 8, height: 8, spp: 2).bytes }
+    expect(images.last).to eq(images.first)
+  end
+
+  it "rejects malformed mesh indices without changing the scene" do
+    scene = Caustics::Scene.new
+    positions = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    [[0, 1], [0, 1, 3], [0, 1, -1], [0, 1, nil]].each do |indices|
+      expect { scene.mesh(positions: positions, indices: indices, material: scene.lambertian) }.to raise_error(ArgumentError, /mesh ind/)
+    end
+    expect(scene.objects).to be_empty
+  end
+
   it "combines bounded and unbounded scene objects" do
     scene = Caustics::Scene.new
     material = Caustics::Material.new

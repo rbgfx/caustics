@@ -17,7 +17,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 
 ## Features
 
-- Rays, spheres, planes, triangles, quads, and a BVH accelerator.
+- Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
 - Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - Process-parallel rendering where <code>fork</code> is available.
@@ -72,6 +72,19 @@ scene = Caustics::Scene.build do
 end
 
 Caustics.render(scene, width: 320, height: 180, spp: 16, workers: 4).write("out.png")
+~~~
+
+Add an indexed triangle mesh with `mesh`. Positions can be arrays or point
+objects that respond to `to_a`, so a mesh loaded by
+[Riggle](https://github.com/rbgfx/riggle) works directly. Triangles without area
+are skipped:
+
+~~~ruby
+require "riggle"
+
+primitive = Riggle.load("model.obj").meshes.first.primitives.first
+scene.mesh positions: primitive.positions, indices: primitive.indices,
+           material: scene.lambertian([0.7, 0.7, 0.7])
 ~~~
 
 ## Engines
