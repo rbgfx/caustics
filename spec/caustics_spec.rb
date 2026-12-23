@@ -286,7 +286,7 @@ RSpec.describe Caustics do
       sphere center: [0, 0, 0], radius: 1, material: lambertian(checker([1, 0, 0], [0, 1, 0]))
     end
     expect { Caustics::Engines::ShaderCodegen.generate(textured) }
-      .to raise_error(Caustics::UnsupportedError, /constant-color Lambertian/)
+      .to raise_error(Caustics::UnsupportedError, /constant-color materials/)
   end
 
   it "generates RLSL source for constant-colored spheres" do
@@ -351,8 +351,25 @@ RSpec.describe Caustics do
       sphere(center: [-0.9, 0.9, 0], radius: 0.3, material: diffuse_light([4, 0, 0.5]))
       sphere(center: [0.9, 0.9, 0], radius: 0.3, material: diffuse_light([0, 0, 0]))
     end
+    mirrors = Caustics::Scene.build do
+      background(sky: false)
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [-0.7, 0.7, 0], radius: 0.65, material: metal([0.9, 0.3, 0.1]))
+      sphere(center: [0.7, -0.7, 0], radius: 0.65, material: metal([0.2, 0.9, 0.6], fuzz: 0.8))
+      sphere(center: [0.7, 0.7, 0], radius: 0.65, material: dielectric(2.4))
+      sphere(center: [0, 8, 10], radius: 6, material: diffuse_light([3, 3, 3]))
+    end
+    glass = Caustics::Scene.build do
+      background(sky: false)
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [-0.7, 0.7, 0], radius: 0.65, material: dielectric(1.5))
+      sphere(center: [0.7, 0.7, 0], radius: 0.65, material: dielectric(0.3))
+      sphere(center: [-0.7, -0.7, 0], radius: 0.65, material: dielectric(2.4))
+      sphere(center: [0.7, -0.7, 0], radius: 0.65, material: metal([0.8, 0.8, 0.8], fuzz: 0.2))
+      sphere(center: [0, 0, -20], radius: 12, material: diffuse_light([0.9, 0.7, 0.5]))
+    end
     cache = ENV["XDG_CACHE_HOME"]
-    [ball, blurred, lit].each do |scene|
+    [ball, blurred, lit, mirrors, glass].each do |scene|
       quarters = Dir.mktmpdir do |directory|
         ENV["XDG_CACHE_HOME"] = directory
         [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|

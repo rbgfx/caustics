@@ -352,7 +352,7 @@ module Caustics
       raise ArgumentError, "material color and emission must be finite" unless emission.finite? && (color.respond_to?(:value) || color.finite?)
       @color, @fuzz, @emission, @kind = color, fuzz.clamp(0, 1), emission, kind
     end
-    attr_reader :color, :emission, :index, :kind
+    attr_reader :color, :emission, :fuzz, :index, :kind
 
     def scatter(ray, hit, rng)
       case @kind
@@ -785,10 +785,11 @@ module Caustics
 
       def generate(scene, max_objects: 500, camera: scene.camera)
         raise ArgumentError, "shader engine supports at most #{max_objects} objects" if scene.objects.length > max_objects
-        unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && %i[lambertian light].include?(object.material.kind) }
-          raise UnsupportedError, "RLSL codegen supports spheres with constant-color Lambertian or light materials only"
+        unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && %i[lambertian metal dielectric light].include?(object.material.kind) }
+          raise UnsupportedError, "RLSL codegen supports spheres with constant-color materials only"
         end
-        lights = scene.objects.select { |object| light?(object.material) }
+        lights, surfaces = scene.objects.partition { |object| light?(object.material) }
+        metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -812,10 +813,13 @@ module Caustics
           "    hit_color = vec3(0.0, 0.0, 0.0)"
         ]
         lines << "    hit_light = false" if lights.any?
+        lines << "    hit_fuzz = -1.0" if metal
+        lines << "    hit_index = 0.0" if glass
         scene.objects.each_with_index do |object, index|
           center = vector(object.center)
-          light = light?(object.material)
-          color = vector(light ? object.material.emission : object.material.color)
+          material = object.material
+          light = light?(material)
+          color = vector(surface_color(material))
           lines.concat([
             "center_#{index} = #{center}",
             "offset_#{index} = ray_origin - center_#{index}",
@@ -834,6 +838,8 @@ module Caustics
             "    hit_normal = normalize(hit_point - center_#{index})",
             "    hit_color = #{color}",
             *("    hit_light = #{light}" if lights.any?),
+            *("    hit_fuzz = #{float(material.kind == :metal ? material.fuzz : -1)}" if metal),
+            *("    hit_index = #{float(material.kind == :dielectric ? material.index : 0)}" if glass),
             "  end",
             "end"
           ])
@@ -847,8 +853,10 @@ module Caustics
         end
         lines.concat([
           lights.any? ? "    elsif hit" : "    if hit",
+          *("      refraction_ratio = 1.0 / max(hit_index, 0.000001)" if glass),
           "      if dot(ray_direction, hit_normal) > 0.0",
           "        hit_normal = hit_normal * -1.0",
+          *("        refraction_ratio = hit_index" if glass),
           "      end",
           *random("      ", "scatter_z", 2),
           *random("      ", "scatter_turn", 3),
@@ -857,7 +865,7 @@ module Caustics
           "      scatter_radius = sqrt(max(1.0 - scatter_z * scatter_z, 0.0))",
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           "      ray_origin = hit_point",
-          "      ray_direction = normalize(hit_normal + scatter)",
+          *scatter_direction(metal, glass),
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
@@ -890,6 +898,50 @@ module Caustics
 
       def light?(material) = material.kind == :light || material.emission.dot(material.emission).positive?
       private_class_method :light?
+
+      def surface_color(material)
+        return material.emission if light?(material)
+
+        material.kind == :dielectric ? Vec3.new(1, 1, 1) : material.color
+      end
+      private_class_method :surface_color
+
+      # Mirrors Material#scatter.
+      def scatter_direction(metal, glass)
+        diffuse = "ray_direction = normalize(hit_normal + scatter)"
+        return ["      #{diffuse}"] unless metal || glass
+
+        branches = []
+        if metal
+          branches << ["hit_fuzz >= 0.0", [
+            "ray_direction = reflect(normalize(ray_direction), hit_normal) + scatter * hit_fuzz",
+            "if dot(ray_direction, hit_normal) <= 0.0",
+            "  depth = uniforms.max_depth",
+            "end"
+          ]]
+        end
+        if glass
+          branches << ["hit_index > 0.0", [
+            "incoming = normalize(ray_direction)",
+            "cosine = min(dot(incoming, hit_normal) * -1.0, 1.0)",
+            "sine = sqrt(max(1.0 - cosine * cosine, 0.0))",
+            "reflectance = (1.0 - refraction_ratio) / (1.0 + refraction_ratio)",
+            "reflectance = reflectance * reflectance",
+            "reflectance = reflectance + (1.0 - reflectance) * pow(max(1.0 - cosine, 0.0), 5.0)",
+            "if refraction_ratio * sine > 1.0 || reflectance > scatter_turn",
+            "  ray_direction = reflect(incoming, hit_normal)",
+            "else",
+            "  perpendicular = (incoming + hit_normal * cosine) * refraction_ratio",
+            "  ray_direction = perpendicular - hit_normal * sqrt(abs(1.0 - dot(perpendicular, perpendicular)))",
+            "end"
+          ]]
+        end
+        lines = branches.each_with_index.flat_map do |(condition, body), index|
+          ["#{index.zero? ? "if" : "elsif"} #{condition}", *body.map { |line| "  #{line}" }]
+        end
+        [*lines, "else", "  #{diffuse}", "end"].map { |line| "      #{line}" }
+      end
+      private_class_method :scatter_direction
 
       def lens(camera)
         return ["  ray_origin = origin"] if camera.lens_radius.zero?
