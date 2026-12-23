@@ -366,27 +366,31 @@ module Caustics
 
   class Camera
     attr_reader :origin, :horizontal, :vertical, :lower_left
-    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: 16.0 / 9, aperture: 0, focus_distance: 10)
+    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: nil, aperture: 0, focus_distance: 10)
       @origin = vec(from)
       raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up].all? { |value| vec(value).finite? }
-      fov, aspect, aperture, focus_distance = [fov, aspect, aperture, focus_distance].map { |value| Float(value) }
+      @fixed_aspect = !aspect.nil?
+      fov, aspect, aperture, focus_distance = [fov, aspect || 16.0 / 9, aperture, focus_distance].map { |value| Float(value) }
       raise ArgumentError, "camera fov must be between 0 and 180 degrees" unless fov.positive? && fov < 180
       raise ArgumentError, "camera aspect must be finite and positive" unless aspect.finite? && aspect.positive?
       raise ArgumentError, "camera focus distance must be finite and positive" unless focus_distance.finite? && focus_distance.positive?
       raise ArgumentError, "camera aperture must be finite and non-negative" unless aperture.finite? && !aperture.negative?
       theta = fov * Math::PI / 180
-      viewport_height = 2 * Math.tan(theta / 2)
-      viewport_width = aspect * viewport_height
+      @viewport_height = 2 * Math.tan(theta / 2)
       forward = (vec(to) - @origin).normalize
       raise ArgumentError, "camera target must differ from origin" if forward.near_zero?
       right = forward.cross(vec(up)).normalize
       raise ArgumentError, "camera up must not be parallel to view direction" if right.near_zero?
-      camera_up = right.cross(forward)
-      @horizontal = right * (focus_distance * viewport_width)
-      @vertical = camera_up * (focus_distance * viewport_height)
-      @lower_left = @origin - @horizontal / 2 - @vertical / 2 + forward * focus_distance
       @lens_radius = aperture / 2
-      @right, @up = right, camera_up
+      @focus_distance = focus_distance
+      @right, @up, @forward = right, right.cross(forward), forward
+      frame(aspect)
+    end
+
+    def for_size(width, height)
+      return self if @fixed_aspect
+
+      dup.tap { |camera| camera.frame(width.fdiv(height)) }
     end
 
     def ray(u, v, rng)
@@ -405,6 +409,15 @@ module Caustics
         point = Vec3.new(rng.rand(-1.0...1.0), rng.rand(-1.0...1.0), 0)
         return point if point.dot(point) < 1
       end
+    end
+
+    protected
+
+    def frame(aspect)
+      viewport_width = aspect * @viewport_height
+      @horizontal = @right * (@focus_distance * viewport_width)
+      @vertical = @up * (@focus_distance * @viewport_height)
+      @lower_left = @origin - @horizontal / 2 - @vertical / 2 + @forward * @focus_distance
     end
   end
 
@@ -427,7 +440,7 @@ module Caustics
 
     def camera(**options)
       return @camera if options.empty?
-      @camera = Camera.new(**options.merge(aspect: options.fetch(:aspect, 16.0 / 9)))
+      @camera = Camera.new(**options)
     end
     def background(sky: true) = (@sky = sky)
     def objects=(objects)
@@ -605,12 +618,13 @@ module Caustics
       raise ArgumentError, "dimensions, spp and max_depth must be positive" unless [width, height, spp, max_depth].all? { |value| value.is_a?(Integer) && value.positive? }
       data = "".b
       scene.rebuild_acceleration!
+      camera = scene.camera.for_size(width, height)
       y_range.each do |y|
         (0...width).each do |x|
           rng = Rng.new(seed ^ ((y * width + x) * 0x9e37_79b9))
           color = Vec3.new
           spp.times do
-            ray = scene.camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
+            ray = camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
             color += trace(ray, scene, rng, max_depth)
           end
           color = color / spp
@@ -717,13 +731,12 @@ module Caustics
 
     module ShaderCodegen
       module_function
-      def generate(scene, max_objects: 500)
+      def generate(scene, max_objects: 500, camera: scene.camera)
         raise ArgumentError, "shader engine supports at most #{max_objects} objects" if scene.objects.length > max_objects
         unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && object.material.kind == :lambertian }
           raise UnsupportedError, "RLSL codegen supports spheres with constant-color Lambertian materials only"
         end
 
-        camera = scene.camera
         lines = [
           "|frag_coord, resolution, uniforms|",
           "origin = #{vector(camera.origin)}",
@@ -817,7 +830,7 @@ module Caustics
 
         builder = RLSL::ShaderBuilder.new(:caustics_scene)
         builder.uniforms { int :spp; int :max_depth; int :seed }
-        builder.fragment_source(ShaderCodegen.generate(scene))
+        builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
         shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed)
@@ -839,7 +852,7 @@ module Caustics
 
           builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
           builder.uniforms { int :spp; int :max_depth; int :seed }
-          builder.fragment_source(ShaderCodegen.generate(scene))
+          builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
           shader = builder.build_metal_shader
           shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed })
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))

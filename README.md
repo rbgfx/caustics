@@ -77,6 +77,9 @@ end
 Caustics.render(scene, width: 320, height: 180, spp: 16, workers: 4).write("out.png")
 ~~~
 
+The camera follows the proportions of the image. Pass `aspect:` to `camera` to
+fix them instead.
+
 Add an indexed triangle mesh with `mesh`. Positions can be arrays or point
 objects that respond to `to_a`, so a mesh loaded by
 [Riggle](https://github.com/rbgfx/riggle) works directly. Triangles without area

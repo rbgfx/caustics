@@ -155,6 +155,25 @@ RSpec.describe Caustics do
     expect(scene.objects).to be_empty
   end
 
+  it "keeps spheres round in images of any shape unless the aspect is fixed" do
+    extent = lambda do |width, height, **options|
+      scene = Caustics::Scene.build do
+        camera from: [0, 0, 4], to: [0, 0, 0], fov: 60, **options
+        sphere center: [0, 0, 0], radius: 1, material: lambertian([0, 0, 0])
+      end
+      image = Caustics.render(scene, width: width, height: height, spp: 1, max_depth: 1)
+      dark = height.times.flat_map { |y| width.times.map { |x| [x, y] } }.select { |x, y| image[x, y].first(3).sum.zero? }
+      dark.transpose.map { |values| values.max - values.min + 1 }
+    end
+
+    [[60, 60], [90, 40], [40, 90]].each do |width, height|
+      horizontal, vertical = extent.call(width, height)
+      expect(horizontal).to be_within(2).of(vertical)
+    end
+    horizontal, vertical = extent.call(60, 60, aspect: 2)
+    expect(horizontal).to be_within(2).of(vertical / 2.0)
+  end
+
   it "rejects invalid camera bases" do
     expect { Caustics::Camera.new(from: [0, 0, 0], to: [0, 0, 0]) }
       .to raise_error(ArgumentError, /target must differ/)
