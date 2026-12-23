@@ -284,6 +284,8 @@ module Caustics
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
     end
 
+    def smooth? = !@normals.nil?
+
     def self.collinear?(a, b, c)
       first, second = b - a, c - a
       area = first.cross(second)
@@ -345,7 +347,7 @@ module Caustics
   end
 
   class Quad
-    attr_reader :material
+    attr_reader :material, :triangles
 
     def initialize(a:, b:, c:, d:, material:)
       @material = material
@@ -849,11 +851,12 @@ module Caustics
       module_function
 
       def generate(scene, max_objects: 500, camera: scene.camera)
-        raise ArgumentError, "shader engine supports at most #{max_objects} objects" if scene.objects.length > max_objects
-        unless scene.objects.all? { |object| object.is_a?(Sphere) && object.material.color.is_a?(Vec3) && %i[lambertian metal dielectric light].include?(object.material.kind) }
-          raise UnsupportedError, "RLSL codegen supports spheres with constant-color materials only"
+        objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
+        raise ArgumentError, "shader engine supports at most #{max_objects} objects" if objects.length > max_objects
+        unless objects.all? { |object| shape?(object) && object.material.color.is_a?(Vec3) && %i[lambertian metal dielectric light].include?(object.material.kind) }
+          raise UnsupportedError, "RLSL codegen supports spheres, planes, and flat triangles and quads with constant-color materials only"
         end
-        lights, surfaces = scene.objects.partition { |object| light?(object.material) }
+        lights, surfaces = objects.partition { |object| light?(object.material) }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
 
         lines = [
@@ -880,34 +883,15 @@ module Caustics
         lines << "    hit_light = false" if lights.any?
         lines << "    hit_fuzz = -1.0" if metal
         lines << "    hit_index = 0.0" if glass
-        scene.objects.each_with_index do |object, index|
-          center = vector(object.center)
+        objects.each_with_index do |object, index|
           material = object.material
-          light = light?(material)
-          color = vector(surface_color(material))
-          lines.concat([
-            "center_#{index} = #{center}",
-            "offset_#{index} = ray_origin - center_#{index}",
-            "half_b_#{index} = dot(offset_#{index}, ray_direction)",
-            "a_#{index} = dot(ray_direction, ray_direction)",
-            "discriminant_#{index} = half_b_#{index} * half_b_#{index} - a_#{index} * (dot(offset_#{index}, offset_#{index}) - #{float(object.radius * object.radius)})",
-            "if discriminant_#{index} >= 0.0",
-            "  root_#{index} = (-half_b_#{index} - sqrt(discriminant_#{index})) / a_#{index}",
-            "  if root_#{index} <= 0.001 || root_#{index} >= closest",
-            "    root_#{index} = (-half_b_#{index} + sqrt(discriminant_#{index})) / a_#{index}",
-            "  end",
-            "  if root_#{index} > 0.001 && root_#{index} < closest",
-            "    closest = root_#{index}",
-            "    hit = true",
-            "    hit_point = ray_origin + ray_direction * root_#{index}",
-            "    hit_normal = normalize(hit_point - center_#{index})",
-            "    hit_color = #{color}",
-            *("    hit_light = #{light}" if lights.any?),
-            *("    hit_fuzz = #{float(material.kind == :metal ? material.fuzz : -1)}" if metal),
-            *("    hit_index = #{float(material.kind == :dielectric ? material.index : 0)}" if glass),
-            "  end",
-            "end"
-          ])
+          surface = [
+            "hit_color = #{vector(surface_color(material))}",
+            *("hit_light = #{light?(material)}" if lights.any?),
+            *("hit_fuzz = #{float(material.kind == :metal ? material.fuzz : -1)}" if metal),
+            *("hit_index = #{float(material.kind == :dielectric ? material.index : 0)}" if glass)
+          ]
+          lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
         end
         if lights.any?
           lines.concat([
@@ -947,6 +931,71 @@ module Caustics
         ])
         lines.join("\n")
       end
+
+      def shape?(object)
+        object.is_a?(Sphere) || object.is_a?(Plane) || (object.is_a?(Triangle) && !object.smooth?)
+      end
+      private_class_method :shape?
+
+      def sphere(object, index, surface)
+        [
+          "center_#{index} = #{vector(object.center)}",
+          "offset_#{index} = ray_origin - center_#{index}",
+          "half_b_#{index} = dot(offset_#{index}, ray_direction)",
+          "a_#{index} = dot(ray_direction, ray_direction)",
+          "discriminant_#{index} = half_b_#{index} * half_b_#{index} - a_#{index} * (dot(offset_#{index}, offset_#{index}) - #{float(object.radius * object.radius)})",
+          "if discriminant_#{index} >= 0.0",
+          "  root_#{index} = (-half_b_#{index} - sqrt(discriminant_#{index})) / a_#{index}",
+          "  if root_#{index} <= 0.001 || root_#{index} >= closest",
+          "    root_#{index} = (-half_b_#{index} + sqrt(discriminant_#{index})) / a_#{index}",
+          "  end",
+          "  if root_#{index} > 0.001 && root_#{index} < closest",
+          "    closest = root_#{index}",
+          "    hit = true",
+          "    hit_point = ray_origin + ray_direction * root_#{index}",
+          "    hit_normal = normalize(hit_point - center_#{index})",
+          *surface.map { |line| "    #{line}" },
+          "  end",
+          "end"
+        ]
+      end
+      private_class_method :sphere
+
+      # A triangle is a plane with a limit. The dot products of a point with two fixed
+      # vectors give its weights of b and c.
+      def flat(object, index, surface)
+        point, normal, limit = object.is_a?(Plane) ? [object.point, object.normal] : triangle_plane(object)
+        inside = limit ? [
+          "  across_#{index} = dot(point_#{index}, #{vector(limit[0])})",
+          "  along_#{index} = dot(point_#{index}, #{vector(limit[1])})"
+        ] : []
+        [
+          "normal_#{index} = #{vector(normal)}",
+          "slope_#{index} = dot(ray_direction, normal_#{index})",
+          "if abs(slope_#{index}) > 0.000001",
+          "  offset_#{index} = ray_origin - #{vector(point)}",
+          "  root_#{index} = dot(offset_#{index}, normal_#{index}) * -1.0 / slope_#{index}",
+          *("  point_#{index} = offset_#{index} + ray_direction * root_#{index}" if limit),
+          *inside,
+          "  if root_#{index} > 0.001 && root_#{index} < closest#{" && across_#{index} >= 0.0 && along_#{index} >= 0.0 && across_#{index} + along_#{index} <= 1.0" if limit}",
+          "    closest = root_#{index}",
+          "    hit = true",
+          "    hit_point = ray_origin + ray_direction * root_#{index}",
+          "    hit_normal = normal_#{index}",
+          *surface.map { |line| "    #{line}" },
+          "  end",
+          "end"
+        ]
+      end
+      private_class_method :flat
+
+      def triangle_plane(triangle)
+        first, second = triangle.b - triangle.a, triangle.c - triangle.a
+        normal = first.cross(second)
+        scale = 1.0 / normal.dot(normal)
+        [triangle.a, normal.normalize, [second.cross(normal) * scale, normal.cross(first) * scale]]
+      end
+      private_class_method :triangle_plane
 
       # Hashes the pixel, sample, bounce, and purpose of a random number without
       # trigonometry, whose correlated values draw lines across the image.

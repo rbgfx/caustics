@@ -2,7 +2,7 @@
 
 The RLSL engine uses generated, unrolled scalar expressions. The supported
 shader subset is intentionally narrower than the Ruby renderer: constant
-colored Lambertian spheres, deterministic sampling, and bounded bounce loops.
+colored spheres, planes, triangles, and quads, deterministic sampling, and bounded bounce loops.
 
 The code generator and its specs verify:
 

@@ -20,6 +20,7 @@
 - Support light materials and depth of field in the `:rlsl_c` and `:metal` engines. They ignored `aperture` and the emission of Lambertian materials without an error.
 - Draw independent random numbers in the `:rlsl_c` and `:metal` engines. Correlated numbers left grid patterns and darkened surfaces lit by small lights, so images from these engines will change.
 - Support metal and dielectric materials in the `:rlsl_c` and `:metal` engines, which raised `Caustics::UnsupportedError`.
+- Support planes, triangles, and quads in the `:rlsl_c` and `:metal` engines, which raised `Caustics::UnsupportedError`.
 - Report a Metaco version that is too old for the `:metal` engine instead of failing with `NoMethodError`.
 - Show image textures in their own colors. They were rendered too bright, so images that use them will change.
 - Add `--help` and `--version` to the command line, and report wrong arguments without a backtrace.

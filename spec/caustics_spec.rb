@@ -372,6 +372,11 @@ RSpec.describe Caustics do
     end
     expect { Caustics::Engines::ShaderCodegen.generate(textured) }
       .to raise_error(Caustics::UnsupportedError, /constant-color materials/)
+
+    smooth = Caustics::Scene.build do
+      mesh positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian
+    end
+    expect { Caustics::Engines::ShaderCodegen.generate(smooth) }.to raise_error(Caustics::UnsupportedError, /flat triangles/)
   end
 
   it "generates RLSL source for constant-colored spheres" do
@@ -453,8 +458,16 @@ RSpec.describe Caustics do
       sphere(center: [0.7, -0.7, 0], radius: 0.65, material: metal([0.8, 0.8, 0.8], fuzz: 0.2))
       sphere(center: [0, 0, -20], radius: 12, material: diffuse_light([0.9, 0.7, 0.5]))
     end
+    flat = Caustics::Scene.build do
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      plane(point: [0, -1, 0], normal: [0, 1, 0], material: lambertian([0.2, 0.3, 0.1]))
+      triangle(a: [-1.3, 0.1, 0], b: [-0.1, 0.1, 0], c: [-0.1, 1.3, 0.2], material: lambertian([0.9, 0.1, 0.1]))
+      quad(a: [0.1, 0.1, 0], b: [0.1, 1.2, 0], c: [1.2, 1.2, 0], d: [1.2, 0.1, 0], material: diffuse_light([0.1, 0.8, 0.3]))
+      quad(a: [-1.2, -0.9, 0], b: [-0.1, -0.9, 0], c: [-0.1, -0.1, 0], d: [-1.2, -0.1, 0], material: metal([0.3, 0.4, 0.9]))
+      triangle(a: [0.1, -0.9, 0.3], b: [1.3, -0.9, 0], c: [0.1, 0, 0], material: dielectric(1.5))
+    end
     cache = ENV["XDG_CACHE_HOME"]
-    [ball, blurred, lit, mirrors, glass].each do |scene|
+    [ball, blurred, lit, mirrors, glass, flat].each do |scene|
       quarters = Dir.mktmpdir do |directory|
         ENV["XDG_CACHE_HOME"] = directory
         [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|
