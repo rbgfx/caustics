@@ -484,6 +484,8 @@ RSpec.describe Caustics do
   end
 
   it "asks for a newer Metaco when it cannot read pixels" do
+    # RLSL can autoload Metaco, and stubbing the constant would load the gem, which is optional.
+    Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)
     stub_const("Metaco", Module.new)
     allow(Caustics::Engines::Metal).to receive(:require)
     expect { Caustics.render(Caustics::Scene.new, width: 1, height: 1, engine: :metal) }
