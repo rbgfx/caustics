@@ -104,8 +104,9 @@ scene.mesh positions: primitive.positions, indices: primitive.indices,
            material: scene.lambertian(texture)
 ~~~
 
-UV coordinates start at the top left of the image, as in glTF. OBJ files count
-`v` from the bottom, so pass `[u, 1 - v]` for them. Without `uvs:`, and on every
+UV coordinates start at the top left of the image, as in glTF. Riggle 0.1.2 and
+older count the `v` of OBJ files from the bottom, so pass `[u, 1 - v]` with
+those versions. Without `uvs:`, and on every
 other shape, an image texture is projected along the Y axis with `scale` pixels
 per unit.
 
