@@ -852,7 +852,8 @@ module Caustics
           "  end",
           "  sample += 1",
           "end",
-          "radiance / (uniforms.spp + 0.0)"
+          "average = radiance / (uniforms.spp + 0.0)",
+          "vec3(sqrt(average.x), sqrt(average.y), sqrt(average.z))"
         ])
         lines.join("\n")
       end

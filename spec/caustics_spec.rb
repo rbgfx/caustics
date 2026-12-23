@@ -334,6 +334,25 @@ RSpec.describe Caustics do
     expect(Caustics.render(scene, width: 1, height: 1, spp: 1)[0, 0]).to eq([200, 128, 40, 255])
   end
 
+  it "renders the same brightness with the Ruby and RLSL engines" do
+    scene = Caustics::Scene.build do
+      camera(from: [0, 0, 3], to: [0, 0, 0], fov: 40)
+      sphere(center: [0, 0, 0], radius: 1, material: lambertian([0.2, 0.4, 0.6]))
+    end
+    cache = ENV["XDG_CACHE_HOME"]
+    means = Dir.mktmpdir do |directory|
+      ENV["XDG_CACHE_HOME"] = directory
+      %i[ruby rlsl_c].map do |engine|
+        pixels = Caustics.render(scene, width: 16, height: 16, spp: 16, engine: engine).bytes.bytes.each_slice(4).to_a
+        pixels.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) }
+      end
+    ensure
+      ENV["XDG_CACHE_HOME"] = cache
+    end
+
+    means.transpose.each { |ruby, shader| expect(shader).to be_within(5).of(ruby) }
+  end
+
   it "produces deterministic Perlin noise textures" do
     point = Caustics::Vec3.new(0.25, 0.5, 0.75)
     first = Caustics::NoiseTexture.new(seed: 7).value(point).to_a
