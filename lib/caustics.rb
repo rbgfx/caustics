@@ -107,8 +107,8 @@ module Caustics
       @bounds = []
       @objects = []
       @skips = []
-      boxes = objects.each_with_object({}.compare_by_identity) { |object, result| result[object] = object.bounding_box }
-      @box = build(objects, boxes)
+      build(objects.map { |object| object.bounding_box.then { |box| [object, *box.minimum.to_a, *box.maximum.to_a] } })
+      @box = Aabb.new(minimum: Vec3.new(*@bounds[0, 3]), maximum: Vec3.new(*@bounds[3, 3]))
     end
 
     def hit(ray, minimum, maximum)
@@ -174,15 +174,15 @@ module Caustics
 
     private
 
-    def build(objects, boxes)
+    # An entry is an object followed by the six bounds of its box.
+    def build(entries)
       node = @objects.length
       @objects << nil
-      box = objects.map { |object| boxes[object] }.reduce { |left, right| Aabb.around(left, right) }
-      @bounds.concat(box.minimum.to_a, box.maximum.to_a)
-      children = objects.length == 1 ? [objects] : split(objects, boxes, box)
-      children.each { |child| child.length == 1 ? add_leaf(child.first) : build(child, boxes) }
+      _, box = grow(entries)
+      @bounds.concat(box)
+      children = entries.length == 1 ? [entries] : split(entries, box)
+      children.each { |child| child.length == 1 ? add_leaf(child.first.first) : build(child) }
       @skips[node] = @objects.length
-      box
     end
 
     def add_leaf(object)
@@ -190,12 +190,33 @@ module Caustics
       @bounds.concat([nil] * 6)
     end
 
-    def split(objects, boxes, box)
-      lengths = box.maximum.to_a.zip(box.minimum.to_a).map { |max, min| max - min }
-      axis = lengths.each_with_index.max_by(&:first).last
-      sorted = objects.sort_by { |object| boxes[object].minimum.to_a[axis] + boxes[object].maximum.to_a[axis] }
-      midpoint = sorted.length / 2
-      [sorted.take(midpoint), sorted.drop(midpoint)]
+    # Splits where the boxes of both halves have the smallest area, weighted by their
+    # objects, because a ray hits a box in proportion to its area.
+    def split(entries, box)
+      axis = (1..3).max_by { |index| box[index + 2] - box[index - 1] }
+      sorted = entries.sort_by { |entry| entry[axis] + entry[axis + 3] }
+      count = sorted.length
+      left, = grow(sorted)
+      right, = grow(sorted.reverse)
+      size = (1...count).min_by { |first| [left[first - 1] * first + right[count - first - 1] * (count - first), (first * 2 - count).abs] }
+      [sorted.take(size), sorted.drop(size)]
+    end
+
+    # Returns the areas of the boxes around the first entry, the first two, and so on, and
+    # the last box.
+    def grow(entries)
+      _, ax, ay, az, bx, by, bz = entries.first
+      areas = entries.map do |_, lx, ly, lz, hx, hy, hz|
+        ax = lx if lx < ax
+        ay = ly if ly < ay
+        az = lz if lz < az
+        bx = hx if hx > bx
+        by = hy if hy > by
+        bz = hz if hz > bz
+        x, y, z = bx - ax, by - ay, bz - az
+        x * y + y * z + z * x
+      end
+      [areas, [ax, ay, az, bx, by, bz]]
     end
   end
 
