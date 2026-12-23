@@ -7,6 +7,7 @@
 - Keep bounced rays inside a sphere that encloses the camera in the RLSL and Metal engines, as the Ruby engine does.
 - Round accumulated samples instead of truncating them, so previews and progress GIFs no longer lose a color level.
 - Reject non-finite camera vectors, object positions, and colors when the scene is built instead of failing during rendering.
+- Accept small triangles. Collinearity is now relative to the edge lengths.
 
 ## [0.2.1] - 2026-09-26
 

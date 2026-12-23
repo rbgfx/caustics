@@ -190,7 +190,13 @@ module Caustics
     def initialize(a:, b:, c:, material:)
       @a, @b, @c, @material = a, b, c, material
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
-      raise ArgumentError, "triangle vertices must not be collinear" if edge1.cross(edge2).near_zero?
+      raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
+    end
+
+    def self.collinear?(a, b, c)
+      first, second = b - a, c - a
+      area = first.cross(second)
+      area.near_zero? && area.length <= 1e-8 * first.length * second.length
     end
 
     def hit(ray, minimum, maximum)

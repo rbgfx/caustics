@@ -147,6 +147,17 @@ RSpec.describe Caustics do
     expect(quad.hit(ray, 0.001, Float::INFINITY).t).to eq(1.0)
   end
 
+  it "accepts small triangles and rejects collinear ones at any scale" do
+    scene = Caustics::Scene.new
+    [1e-5, 1.0, 1e5].each do |size|
+      small = scene.triangle(a: [0, 0, 0], b: [size, 0, 0], c: [0, size, 0], material: scene.lambertian)
+      ray = Caustics::Ray.new(Caustics::Vec3.new(size / 4, size / 4, 1), Caustics::Vec3.new(0, 0, -1))
+      expect(small.hit(ray, 0.001, Float::INFINITY).t).to eq(1.0)
+      expect { scene.triangle(a: [0, 0, 0], b: [size, 0, 0], c: [size * 2, 0, 0], material: scene.lambertian) }
+        .to raise_error(ArgumentError, /collinear/)
+    end
+  end
+
   it "combines bounded and unbounded scene objects" do
     scene = Caustics::Scene.new
     material = Caustics::Material.new
