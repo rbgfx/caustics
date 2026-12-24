@@ -1,10 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
 
 - Aim at lamps in the `:rlsl_c` and `:metal` engines too. `scenes/cornell.rb` with 64 samples now has the noise that it had with 1024, in a tenth of the time. The brightness is the same, but the noise pattern of scenes with lamps changes.
 - Add `clamp:` to `Caustics.render` and `--clamp` to `caustics render`. They limit the light that lamps send through glass or over mirrors, which leaves bright specks. They also darken the image, so they are off by default.
-- Render the vertex colors, emission textures, metal textures, and transparency of models, which were ignored. Models that have them will look different. Add `material:` to `Scene#model` to replace them. The glass of glTF files needs a Riggle version after 0.2.0.
+- Render the vertex colors, emission textures, metal textures, and transparency of models, which were ignored. Models that have them will look different. Add `material:` to `Scene#model` to replace them. The glass of glTF files needs Riggle 0.3.0 or newer.
 - Add `colors:` and `opacity:` to `Scene#mesh`, and `tint:` to `dielectric`.
 - Accept textures in `diffuse_light`, for a screen or a sign.
 - Render meshes of any size in the `:rlsl_c` and `:metal` engines, with smooth normals, vertex colors, and opacity. They raised an error above 500 triangles or with `normals:`. A mesh of 480 triangles renders about six times faster, and the first time, which compiles the shader, more than ten times faster.

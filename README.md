@@ -98,8 +98,8 @@ fix them instead.
 
 Add an OBJ or glTF model with `model`. It places every mesh of the file with its
 colors, textures, metals, and lamps. This needs the optional
-[Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer. Versions after
-0.2.0 also read STL and PLY files:
+[Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer. Version 0.3.0
+or newer also reads STL and PLY files:
 
 ~~~ruby
 SCENE = Caustics::Scene.build do
@@ -139,7 +139,7 @@ Otherwise these parts of a file show in the image:
 - Emission. A material with an emission texture lights the scene where the texture is not
   black. Rays find that light only by chance, so it needs more samples than a lamp in one color.
 - Transparency. `MASK` and `BLEND` materials of glTF files and the opacity of OBJ files let
-  a part of the rays pass. Riggle versions after 0.2.0 also read the glass of glTF files
+  a part of the rays pass. Riggle 0.3.0 or newer also reads the glass of glTF files
   (`KHR_materials_transmission`), which refracts light.
 
 A model texture that is missing or that
