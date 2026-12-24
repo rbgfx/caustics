@@ -962,8 +962,9 @@ module Caustics
     def self.of(sky)
       return unless sky.image.width.positive? && sky.image.height.positive?
 
-      columns, rows = [sky.image.width, COLUMNS].min, [sky.image.height, ROWS].min
-      cells = brightness(sky, columns, rows)
+      step = [sky.image.width / WIDEST, 1].max
+      columns, rows = [sky.image.width, COLUMNS].min, (sky.image.height / step).clamp(1, ROWS)
+      cells = brightness(sky, columns, rows, step)
       sizes = Array.new(rows) { |row| Math.sin((row + 0.5) * Math::PI / rows) }.flat_map { |size| [size] * columns }
       mean = cells.zip(sizes).sum { |light, size| light * size } / sizes.sum
       extra = cells.zip(sizes).map { |light, size| [light - mean, 0.0].max * size }
@@ -974,9 +975,8 @@ module Caustics
       new(extra, columns, rows)
     end
 
-    def self.brightness(sky, columns, rows)
+    def self.brightness(sky, columns, rows, step)
       width, height = sky.image.width, sky.image.height
-      step = [width / WIDEST, 1].max
       sums, counts = Array.new(columns * rows, 0.0), Array.new(columns * rows, 0)
       0.step(height - 1, step) do |y|
         first = y * rows / height * columns

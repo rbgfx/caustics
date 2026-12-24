@@ -919,6 +919,13 @@ RSpec.describe Caustics do
       expect(texture.call(Tessel::Image.new(0, 0)).glare).to be_nil
     end
 
+    it "finds bright parts in a panorama that is much wider than high" do
+      image = Tessel::Image.new(4096, 300, fill: [20, 20, 20, 255])
+      image.fill_rect(2048, 80, 40, 20, [255, 255, 255, 255])
+
+      expect(Caustics::ImageTexture.new(image: image).glare.picks).not_to be_empty
+    end
+
     it "limits the sun that a mirror sends to a floor with clamp:" do
       scene = Caustics::Scene.build do
         camera from: [0, 1, 0], to: [0, 0, 0], up: [0, 0, 1]
