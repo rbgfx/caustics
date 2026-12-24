@@ -868,6 +868,120 @@ RSpec.describe Caustics do
 
       expect([red, green, blue]).to eq([panorama[2, 0][0] / 2, panorama[2, 0][1], 0])
     end
+
+    def engines
+      require "rlsl"
+      Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0") ? %i[ruby] : %i[ruby rlsl_c]
+    end
+
+    # Fills a panorama with one color, except for a small sun.
+    def sunny(size, sun, rest)
+      Tessel::Image.new(size * 2, size, fill: rest).tap { |image| image[size / 2, size / 4] = sun }
+    end
+
+    # The light that a white floor sends back.
+    def floor_light(sky)
+      rows, columns = 256, 512
+      (0...rows / 2).sum do |row|
+        descent = (row + 0.5) * Math::PI / rows
+        (0...columns).sum do |column|
+          turn = (column + 0.5) * 2 * Math::PI / columns
+          light = sky.toward(Caustics::Vec3.new(Math.sin(descent) * Math.cos(turn), Math.cos(descent), Math.sin(descent) * Math.sin(turn)))
+          light.x * Math.cos(descent) * Math.sin(descent)
+        end
+      end * 2 * Math::PI / (rows * columns)
+    end
+
+    it "aims at a small sun, also next to a lamp and in the shader engine" do
+      sky = Caustics::ImageTexture.new(image: sunny(64, [255, 255, 255, 255], [20, 20, 20, 255]), tint: Caustics::Vec3.new(200, 200, 200))
+      expected = floor_light(sky)
+      [false, true].product(engines).each do |lamp, engine|
+        scene = Caustics::Scene.build do
+          camera from: [0, 1, 0], to: [0, 0, 0], up: [0, 0, 1]
+          background sky: sky
+          plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.4, 0.4, 0.4])
+          sphere center: [0, 50, 0], radius: 0.01, material: diffuse_light([1, 1, 1]) if lamp
+        end
+        image = Caustics.render(scene, width: 16, height: 16, spp: 32, engine: engine)
+        shades = Array.new(256) { |pixel| (image[pixel % 16, pixel / 16][0] / 255.0)**2 }
+
+        expect(shades.sum / 256).to be_within(expected * 0.4 * 0.03).of(expected * 0.4)
+        expect(shades.minmax.reduce(:-).abs).to be < expected * 0.3
+      end
+    end
+
+    it "leaves an even panorama to chance" do
+      texture = ->(image) { Caustics::ImageTexture.new(image: image) }
+
+      expect(texture.call(sunny(64, [255, 255, 255, 255], [20, 20, 20, 255])).glare).not_to be_nil
+      expect(texture.call(sunny(64, [90, 90, 90, 255], [80, 80, 80, 255])).glare).to be_nil
+      expect(texture.call(Tessel::Image.new(4, 2, fill: [0, 0, 0, 255])).glare).to be_nil
+      expect(texture.call(Tessel::Image.new(0, 0)).glare).to be_nil
+    end
+
+    it "limits the sun that a mirror sends to a floor with clamp:" do
+      scene = Caustics::Scene.build do
+        camera from: [0, 1, 0], to: [0, 0, 0], up: [0, 0, 1]
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.4, 0.4, 0.4])
+        sphere center: [2, 1, 0], radius: 1, material: metal([1, 1, 1])
+      end
+      scene.background(sky: Caustics::ImageTexture.new(image: sunny(64, [255, 255, 255, 255], [1, 1, 1, 255]), tint: Caustics::Vec3.new(100, 100, 100)))
+
+      engines.each do |engine|
+        open, clamped = [nil, 0.1].map { |clamp| Caustics.render(scene, width: 16, height: 16, spp: 64, clamp: clamp, engine: engine).bytes.sum }
+        expect(clamped).to be < open
+      end
+    end
+
+    describe "in the Radiance format" do
+      header = "#?RADIANCE\n# comment\nFORMAT=32-bit_rle_rgbe\n\n"
+      # Two rows of eight pixels: 0.5, 1, and 2 times a color, and one with an exponent for darkness.
+      row = [[128, 64, 32, 128], [128, 64, 32, 129], [128, 64, 32, 130], [128, 64, 32, 0], *[[200, 100, 50, 129]] * 4]
+      plain = "#{header}-Y 2 +X 8\n".b + (row + row.reverse).flatten.pack("C*")
+      packed = "#{header}-Y 2 +X 8\n".b + [row, row.reverse].map do |pixels|
+        [2, 2, 8].pack("CCn") + pixels.transpose.map { |channel| channel.slice_when { |a, b| a != b }.map { |run| run.length > 2 ? [128 + run.length, run[0]] : [run.length, *run] }.flatten.pack("C*") }.join
+      end.join
+
+      def write(bytes)
+        Dir.mktmpdir do |directory|
+          path = File.join(directory, "sky.hdr")
+          File.binwrite(path, bytes)
+          yield path
+        end
+      end
+
+      it "reads light above 1 from plain and packed files" do
+        [plain, packed].each do |bytes|
+          write(bytes) do |path|
+            texture = Caustics::Scene.new.image_texture(path, tint: [1, 2, 1])
+            expect(Array.new(5) { |column| texture.value_at((column + 0.5) / 8, 0.25).to_a.map { |value| value.round(6) } })
+              .to eq([[0.5, 0.5, 0.125], [1, 1, 0.25], [2, 2, 0.5], [0, 0, 0], [1.5625, 1.5625, 0.390625]])
+            expect(texture.value_at(0.99, 0.75).to_a).to eq([0.5, 0.5, 0.125])
+          end
+        end
+      end
+
+      it "looks the same in every engine" do
+        write(packed) do |path|
+          sky = Caustics::Scene.new.image_texture(path, tint: [0.3, 0.3, 0.3])
+          [[-0.1, 1, 1], [-1, 1, 0.1], [0.1, 1, -1], [1, 1, 0.1], [0.1, -1, -1]].each do |to|
+            pixels = engines.map { |engine| look(sky, to, engine: engine) }
+            expect(pixels.transpose.map { |values| values.max - values.min }).to all(be <= 1)
+          end
+        end
+      end
+
+      it "names files that it cannot read" do
+        texture = ->(path) { Caustics::ImageTexture.from_file(path) }
+        write(plain.sub("rgbe", "xyze")) { |path| expect { texture.call(path) }.to raise_error(Caustics::UnsupportedError, /sky\.hdr.*XYZ/) }
+        write(plain.sub("-Y 2 +X 8", "+X 8 -Y 2")) { |path| expect { texture.call(path) }.to raise_error(Caustics::UnsupportedError, /-Y \+X/) }
+        [plain, packed].each do |bytes|
+          (bytes.index("+X 8") + 5...bytes.bytesize).each do |size|
+            write(bytes.byteslice(0, size)) { |path| expect { texture.call(path) }.to raise_error(ArgumentError, /invalid Radiance file: .*sky\.hdr/) }
+          end
+        end
+      end
+    end
   end
 
   it "asks for a newer RLSL when it cannot read images or draw noise" do

@@ -20,7 +20,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
 - OBJ and glTF models with their materials, through optional Riggle.
 - Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
-- A panorama as background and light.
+- A panorama as background and light, also in HDR (`.hdr`).
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - A denoiser for images with few samples.
 - Process-parallel rendering where <code>fork</code> is available.
@@ -202,6 +202,21 @@ SCENE = Caustics::Scene.build do
 end
 ~~~
 
+A PNG cannot store a sun that is brighter than a white wall, so it casts no shadows. Use an
+HDR panorama in the Radiance format (`.hdr`) for daylight, as many websites offer them.
+`tint:` then sets the exposure:
+
+~~~ruby
+background sky: image_texture("meadow_2k.hdr", tint: [0.5, 0.5, 0.5])
+~~~
+
+`image_texture` reads these files for every material, for example for a lamp with
+`diffuse_light`. OpenEXR files (`.exr`) are not supported.
+
+Diffuse surfaces look at the sun, windows, and other parts of a panorama that are much
+brighter than the rest, so such scenes need no more samples than those with a lamp. Finding
+these parts takes up to about a second.
+
 A lamp lights diffuse surfaces directly, so 16 samples per pixel already give a clear
 image. The light that a lamp sends through glass or over a mirror needs many more, and
 leaves bright specks until then. `aperture` blurs everything that is not
@@ -251,7 +266,7 @@ engine, but draw different random numbers and need somewhat more samples.
 The example above takes two to three seconds, or a fifth of the time of the Ruby engine with
 16 samples. Preparing a mesh takes time before the first sample: about one second for
 2,000 triangles and five seconds for 10,000. The Metal engine requires a Metal-capable macOS
-host and reads up to 16 images. A material or texture class of your own raises
+host and reads up to 16 images. A panorama with bright parts counts as three. A material or texture class of your own raises
 `Caustics::UnsupportedError`.
 
 ## Development

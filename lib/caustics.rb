@@ -656,7 +656,11 @@ module Caustics
     def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: vec(tint), kind: :dielectric)
     def diffuse_light(color) = Material.new(emission: color.respond_to?(:value) ? color : vec(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
-    def image_texture(source, scale: 1, tint: [1, 1, 1]) = ImageTexture.new(image: source.is_a?(Tessel::Image) ? source : Tessel.read(source), scale: scale, tint: vec(tint))
+    def image_texture(source, scale: 1, tint: [1, 1, 1])
+      return ImageTexture.new(image: source, scale: scale, tint: vec(tint)) if source.is_a?(Tessel::Image)
+
+      ImageTexture.from_file(source, scale: scale, tint: vec(tint))
+    end
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
 
     private
@@ -771,8 +775,10 @@ module Caustics
       raise ArgumentError, "image texture scale must be positive" unless @scale.positive?
     end
 
-    def self.from_file(path, scale: 1)
-      new(image: Tessel.read(path), scale: scale)
+    def self.from_file(path, scale: 1, tint: Vec3.new(1, 1, 1))
+      return HdrTexture.new(image: HdrTexture.read(path), scale: scale, tint: tint) if HdrTexture.file?(path)
+
+      new(image: Tessel.read(path), scale: scale, tint: tint)
     end
 
     def value(point) = pixel(point.x * @scale, point.z * @scale)
@@ -785,6 +791,16 @@ module Caustics
       height = Math.acos(direction.y.clamp(-1.0, 1.0)) / Math::PI
       pixel(turn * @image.width, [height * @image.height, @image.height - 1].min)
     end
+
+    # Returns where a panorama is much brighter than on average, if anywhere.
+    def glare
+      return @glare if defined?(@glare)
+
+      @glare = Glare.of(self)
+    end
+
+    # Returns the light of one pixel as a single number.
+    def brightness(x, y) = pixel(x, y).then { |color| color.x + color.y + color.z }
 
     # Returns the red, green, blue, and alpha bytes as they are in the image.
     def bytes_at(u, v) = bytes(u * @scale * @image.width, v * @scale * @image.height)
@@ -932,13 +948,89 @@ module Caustics
     end
   end
 
-  # Lets diffuse surfaces look at the lamps of a scene instead of finding them by chance.
+  # Knows where a panorama is much brighter than on average, such as at the sun or a window.
+  class Glare
+    PICKS = 65_536
+    COLUMNS, ROWS = 1024, 512
+    # A panorama of this width shows the sun. Reading more pixels only takes longer.
+    WIDEST = 2048
+    # The part of all light that bright places must add for aiming to be worth its time.
+    LEAST = 0.02
+    private_constant :COLUMNS, :ROWS, :WIDEST, :LEAST
+
+    # Returns nil for a sky that rays from diffuse surfaces find well enough by chance.
+    def self.of(sky)
+      return unless sky.image.width.positive? && sky.image.height.positive?
+
+      columns, rows = [sky.image.width, COLUMNS].min, [sky.image.height, ROWS].min
+      cells = brightness(sky, columns, rows)
+      sizes = Array.new(rows) { |row| Math.sin((row + 0.5) * Math::PI / rows) }.flat_map { |size| [size] * columns }
+      mean = cells.zip(sizes).sum { |light, size| light * size } / sizes.sum
+      extra = cells.zip(sizes).map { |light, size| [light - mean, 0.0].max * size }
+      return if extra.sum <= LEAST * mean * sizes.sum
+      # Half a sky that is a little brighter than the ground is easy to find.
+      return if cells.zip(extra).sum { |light, more| (light - mean) * more } <= mean * extra.sum
+
+      new(extra, columns, rows)
+    end
+
+    def self.brightness(sky, columns, rows)
+      width, height = sky.image.width, sky.image.height
+      step = [width / WIDEST, 1].max
+      sums, counts = Array.new(columns * rows, 0.0), Array.new(columns * rows, 0)
+      0.step(height - 1, step) do |y|
+        first = y * rows / height * columns
+        0.step(width - 1, step) do |x|
+          cell = first + x * columns / width
+          sums[cell] += sky.brightness(x, y)
+          counts[cell] += 1
+        end
+      end
+      sums.zip(counts).map { |sum, count| sum / count }
+    end
+    private_class_method :brightness
+
+    # The cells of the panorama as often as #direction chooses them, and that number for each cell.
+    attr_reader :picks, :counts, :columns, :rows
+
+    def initialize(weights, columns, rows)
+      @columns, @rows = columns, rows
+      share = PICKS / weights.sum
+      sum = 0.0
+      ends = weights.map { |weight| ((sum += weight) * share).round }
+      @counts = [0, *ends].each_cons(2).map { |first, last| last - first }
+      @picks = @counts.each_with_index.flat_map { |count, cell| [cell] * count }
+      @scale = columns * rows / (2 * Math::PI * Math::PI * PICKS)
+    end
+
+    # Turns three numbers between 0 and 1 into a direction.
+    def direction(across, down, choice)
+      row, column = @picks[(choice * @picks.length).to_i].divmod(@columns)
+      turn = ((column + across) / @columns - 0.5) * 2 * Math::PI
+      descent = (row + down) / @rows * Math::PI
+      radius = Math.sin(descent)
+      Vec3.new(radius * Math.sin(turn), Math.cos(descent), -radius * Math.cos(turn))
+    end
+
+    # The probability per solid angle that #direction returns a direction.
+    def density(direction)
+      height = direction.y.clamp(-1.0, 1.0)
+      column = ((0.5 + Math.atan2(direction.x, -direction.z) / (2 * Math::PI)) * @columns).to_i % @columns
+      row = [(Math.acos(height) / Math::PI * @rows).to_i, @rows - 1].min
+      count = @counts[row * @columns + column]
+      count.zero? ? 0.0 : count * @scale / [Math.sqrt(1 - height * height), 1e-6].max
+    end
+  end
+
+  # Lets diffuse surfaces look at the lamps of a scene and the bright parts of its panorama
+  # instead of finding them by chance.
   class Lamps
     def self.of(scene)
       shapes = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }.select do |shape|
         shape.respond_to?(:lamp_area) && lamp?(shape.material.emission) && !surrounds?(shape, scene.camera.origin)
       end
-      new(shapes) if shapes.any?
+      glare = scene.sky.glare if scene.sky.is_a?(ImageTexture)
+      new(shapes, glare) if shapes.any? || glare
     end
 
     def self.surrounds?(shape, point) = shape.is_a?(Sphere) && (point - shape.center).length <= shape.radius
@@ -948,9 +1040,12 @@ module Caustics
     def self.lamp?(emission) = !emission.respond_to?(:value) && !emission.near_zero?
     private_class_method :lamp?
 
-    attr_reader :shapes, :limits, :power
+    attr_reader :shapes, :limits, :power, :glare, :odds
 
-    def initialize(shapes)
+    def initialize(shapes, glare = nil)
+      @glare = glare
+      # How often #light chooses a lamp and not the panorama.
+      @odds = if glare then shapes.any? ? 0.5 : 0.0 else 1.0 end
       @power = 0.0
       @limits = shapes.map { |shape| @power += shape.lamp_area * shape.material.emission.length }
       @shapes = shapes
@@ -961,7 +1056,9 @@ module Caustics
     # so each of them counts in proportion to its probability.
     def light(hit, scene, rng)
       first, second, choice = rng.rand, rng.rand, rng.rand
-      target = @power * choice
+      return sky_light(hit, scene, first, second, (choice - @odds) / (1 - @odds)) if choice >= @odds
+
+      target = @power * (choice / @odds)
       shape = @shapes[@limits.bsearch_index { |limit| limit > target } || -1]
       point, normal = shape.lamp_point(hit.point, first, second)
       path = point - hit.point
@@ -984,14 +1081,28 @@ module Caustics
       scattered / (scattered + density(hit.object, normal.dot(ray.direction) / length, hit.t * length))
     end
 
+    # Returns the part of the panorama that a ray counts.
+    def sky_share(direction, scattered)
+      density = @glare ? (1 - @odds) * @glare.density(direction) : 0.0
+      density.zero? ? 1.0 : scattered / (scattered + density)
+    end
+
     # The probability per solid angle that a diffuse surface scatters a ray in a direction.
     def self.diffuse_density(normal, direction) = [normal.dot(direction), 0.0].max / Math::PI
 
     private
 
+    def sky_light(hit, scene, first, second, choice)
+      direction = @glare.direction(first, second, choice)
+      scattered = Lamps.diffuse_density(hit.normal, direction)
+      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), 0.001, Float::INFINITY)
+
+      scene.sky.toward(direction) * sky_share(direction, scattered)
+    end
+
     # The probability per solid angle that #light chooses a point of a lamp.
     def density(shape, cosine, distance)
-      distance * distance * shape.material.emission.length / (@power * cosine.abs)
+      @odds * distance * distance * shape.material.emission.length / (@power * cosine.abs)
     end
   end
 
@@ -1054,6 +1165,10 @@ module Caustics
         unless hit
           light = attenuation * background(ray, scene)
           record&.see(light)
+          if lamps&.glare
+            light *= lamps.sky_share(ray.direction.normalize, scattered_density) if scattered_density
+            light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
+          end
           return gathered + light
         end
         record&.travel(ray, hit)
@@ -1132,6 +1247,7 @@ module Caustics
       def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, clamp: nil, denoise: false, progress: nil)
         return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
 
+        scene.sky.glare if scene.sky.is_a?(ImageTexture)
         count = [workers, height].min
         jobs = Array.new(count) { |first| (first...height).step(count) }
         children = []
@@ -1188,7 +1304,8 @@ module Caustics
       # Up to this number, testing every triangle is faster than searching for the closest one.
       FEW_TRIANGLES = 32
       TEXTURES = [Texture, ImageTexture, NoiseTexture].freeze
-      private_constant :FEW_TRIANGLES, :TEXTURES
+      PICKS_WIDTH = 256
+      private_constant :FEW_TRIANGLES, :TEXTURES, :PICKS_WIDTH
 
       module_function
 
@@ -1220,6 +1337,7 @@ module Caustics
         sky = scene.sky if scene.sky.is_a?(ImageTexture)
         images = [*sky, *paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
                   *triangles.map { |triangle| triangle.opacity&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
+        images += glare_images(lamps.glare) if lamps&.glare
         properties = lambda do |object|
           material = object.material
           {
@@ -1273,9 +1391,9 @@ module Caustics
         end
         lines << "    hit_face = hit_normal" if smooth
         lines.concat(search.map { |line| "    #{line}" })
+        lines.concat(lamp_reached) if lamps
         if lights.any?
           lines.concat([
-            *(lamp_reached if lamps),
             "    #{"els" if lamps}if hit_light",
             *(lamp_share if lamps),
             *(lamps && clamp ? ["found = throughput * hit_color", *clamped_light(clamp)].map { |line| "      #{line}" } : "      radiance += throughput * hit_color"),
@@ -1283,7 +1401,7 @@ module Caustics
           ])
         end
         lines.concat([
-          lights.any? ? "    elsif hit" : "    if hit",
+          lights.any? || lamps ? "    elsif hit" : "    if hit",
           *paints.each_with_index.flat_map { |material, index| paint(material, index, images, noises, wrapped, lamps && clamp) }.map { |line| "      #{line}" },
           *("      refraction_ratio = 1.0 / max(hit_index, 0.000001)" if glass),
           *("      hit_shade = hit_normal" if smooth),
@@ -1301,11 +1419,11 @@ module Caustics
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           "      ray_origin = hit_point",
           *("      scatter_density = -1.0" if lamps),
-          *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp) : []),
+          *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp, sky, images) : []),
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
-          *background(scene.sky, images).map { |line| "      #{line}" },
+          *background(scene.sky, images, lamps, clamp).map { |line| "      #{line}" },
           "      depth = uniforms.max_depth",
           "    end",
           "    depth += 1",
@@ -1318,23 +1436,61 @@ module Caustics
         [constants, lines.join("\n"), images]
       end
 
-      # Mirrors Renderer.background.
-      def background(sky, images)
+      # Mirrors Renderer.background and Lamps#sky_share.
+      def background(sky, images, lamps, clamp)
         return ["background_t = 0.0", "radiance += throughput * vec3(0.0, 0.0, 0.0)"] unless sky
         unless sky.is_a?(ImageTexture)
           return ["background_t = 0.5 * (unit_direction.y + 1.0)", "radiance += throughput * (vec3(1.0, 1.0, 1.0) * (1.0 - background_t) + vec3(0.5, 0.7, 1.0) * background_t)"]
         end
 
-        width, height = sky.image.width, sky.image.height
+        light = "throughput * #{vector(sky.tint)} * #{decoded(sky)}"
+        return [*panorama(sky, "unit_direction", images), "radiance += #{light}"] unless lamps&.glare
+
         [
-          "turn = 0.5 + atan2(unit_direction.x, unit_direction.z * -1.0) * #{float(0.5 / Math::PI)}",
-          "descent = acos(clamp(unit_direction.y, -1.0, 1.0)) * #{float(height / Math::PI)}",
-          "place = vec2(turn * #{float(width)}, min(descent, #{float(height - 1)}))",
-          texel(sky, images),
-          "radiance += throughput * #{vector(sky.tint)} * vec3(texel.x * texel.x, texel.y * texel.y, texel.z * texel.z)"
+          *panorama(sky, "unit_direction", images),
+          "found = #{light}",
+          "if scatter_density >= 0.0",
+          *glare_density(lamps, "unit_direction", images).map { |line| "  #{line}" },
+          "  if glare_density > 0.0",
+          "    found = found * (scatter_density / (scatter_density + glare_density))",
+          "  end",
+          "end",
+          *(clamp ? clamped_light(clamp) : ["radiance += found"])
         ]
       end
       private_class_method :background
+
+      # Mirrors ImageTexture#toward, except for the color.
+      def panorama(sky, direction, images)
+        width, height = sky.image.width, sky.image.height
+        [
+          "turn = 0.5 + atan2(#{direction}.x, #{direction}.z * -1.0) * #{float(0.5 / Math::PI)}",
+          "descent = acos(clamp(#{direction}.y, -1.0, 1.0)) * #{float(height / Math::PI)}",
+          "place = vec2(turn * #{float(width)}, min(descent, #{float(height - 1)}))",
+          texel(sky, images)
+        ]
+      end
+      private_class_method :panorama
+
+      # Returns the cells that Glare chooses and their number as images, which hold more than constants.
+      def glare_images(glare)
+        picks = glare.picks.map { |cell| cell.divmod(glare.columns) }.flat_map { |row, column| [column & 255, column >> 8, row & 255, row >> 8] }
+        counts = glare.counts.flat_map { |count| [count & 255, (count >> 8) & 255, count >> 16, 255] }
+        [Tessel::Image.from_rgba(PICKS_WIDTH, glare.picks.length / PICKS_WIDTH, picks.pack("C*")), Tessel::Image.from_rgba(glare.columns, glare.rows, counts.pack("C*"))]
+      end
+      private_class_method :glare_images
+
+      # Mirrors Glare#density for the turn and descent of #panorama.
+      def glare_density(lamps, direction, images)
+        glare = lamps.glare
+        scale = (1 - lamps.odds) * glare.columns * glare.rows / (2 * Math::PI**2 * Glare::PICKS)
+        [
+          "place = vec2(fract(turn) * #{float(glare.columns)}, min(acos(clamp(#{direction}.y, -1.0, 1.0)) * #{float(glare.rows / Math::PI)}, #{float(glare.rows - 1)}))",
+          read_image(images.length - 1, glare.columns, glare.rows),
+          "glare_density = floor(texel.x * 255.0 + texel.y * 65280.0 + texel.z * 16711680.0 + 0.5) * #{float(scale)} / max(sqrt(max(1.0 - #{direction}.y * #{direction}.y, 0.0)), 0.000001)"
+        ]
+      end
+      private_class_method :glare_density
 
       def check(object)
         raise UnsupportedError, "shader engines cannot draw #{object.class}" unless [Sphere, Plane, Triangle].any? { |type| object.is_a?(type) }
@@ -1380,7 +1536,7 @@ module Caustics
           [
             *(wrapped ? ["if hit_uv.z > 0.5", "  #{image_place("hit_uv", texture)}", "else", "  #{projected}", "end"] : [projected]),
             texel(texture, images),
-            "#{target} = #{target} * vec3(texel.x * texel.x, texel.y * texel.y, texel.z * texel.z)"
+            "#{target} = #{target} * #{decoded(texture)}"
           ]
         when Texture
           turn = float(texture.scale * Math::PI)
@@ -1404,10 +1560,22 @@ module Caustics
 
       # Reads the center of a texel, where the linear filter of the targets returns it unchanged.
       def texel(texture, images)
-        number = images.index { |image| image.equal?(texture.image) }
-        "texel = texture(uniforms.image_#{number}, fract((floor(place) + vec2(0.5, 0.5)) / vec2(#{float(texture.image.width)}, #{float(texture.image.height)})))"
+        read_image(images.index { |image| image.equal?(texture.image) }, texture.image.width, texture.image.height)
       end
       private_class_method :texel
+
+      def read_image(number, width, height)
+        "texel = texture(uniforms.image_#{number}, fract((floor(place) + vec2(0.5, 0.5)) / vec2(#{float(width)}, #{float(height)})))"
+      end
+      private_class_method :read_image
+
+      # Mirrors ImageTexture#decode and HdrTexture#pixel.
+      def decoded(texture)
+        return "vec3(texel.x * texel.x, texel.y * texel.y, texel.z * texel.z)" unless texture.is_a?(HdrTexture)
+
+        "vec3(texel.x, texel.y, texel.z) * (#{float(255 / 256.0)} * pow(2.0, floor(texel.w * 255.0 + 0.5) - 128.0))"
+      end
+      private_class_method :decoded
 
       # Mirrors MetalMap#pick.
       def metal_map(material, images, wrapped)
@@ -1657,22 +1825,18 @@ module Caustics
       # Mirrors Lamps#light. The density that a lamp point is chosen with is
       # distance * distance / (cosine * spread). The next turn of the loop follows the ray
       # to the lamp, so that the shader tests the objects in one place only.
-      def lamp_light(lamps, clamp)
+      def lamp_light(lamps, clamp, sky, images)
         chosen = lamps.shapes.each_with_index.flat_map do |shape, index|
           body = [
             *lamp_point(shape),
             "lamp_color = #{vector(shape.material.emission)}",
             "lamp_spread = #{spread(lamps, shape)}"
           ]
-          index.zero? ? body : ["if lamp_choice >= #{float(lamps.limits[index - 1] / lamps.power)}", *body.map { |line| "  #{line}" }, "end"]
+          index.zero? ? body : ["if lamp_choice >= #{float(lamps.limits[index - 1] / lamps.power * lamps.odds)}", *body.map { |line| "  #{line}" }, "end"]
         end
-        [
-          *("diffuse_surfaces += 1" if clamp),
-          "scatter_density = max(dot(hit_normal, ray_direction), 0.0) * #{float(1 / Math::PI)}",
-          "if depth + 1 < uniforms.max_depth",
-          *random("  ", "lamp_first", 6),
-          *random("  ", "lamp_second", 7),
-          *random("  ", "lamp_choice", 8),
+        dim = clamp ? ["    if diffuse_surfaces > 1", "      #{limit("lamp_light", clamp)}", "    end"] : []
+        aim = ["    aiming = true", "    scattered = ray_direction", "    ray_direction = lamp_direction"]
+        lamp = [
           *chosen.map { |line| "  #{line}" },
           "  lamp_path = lamp_point - hit_point",
           "  lamp_distance = length(lamp_path)",
@@ -1681,16 +1845,54 @@ module Caustics
           "  if lamp_density > 0.0 && lamp_distance > 0.002",
           "    lamp_weight = lamp_density * abs(dot(lamp_normal, lamp_direction)) * lamp_spread",
           "    lamp_light = throughput * hit_color * lamp_color * (lamp_weight / (lamp_weight + lamp_distance * lamp_distance))",
-          *(["    if diffuse_surfaces > 1", "      #{limit("lamp_light", clamp)}", "    end"] if clamp),
+          *dim,
           "    lamp_limit = lamp_distance - 0.001",
-          "    aiming = true",
-          "    scattered = ray_direction",
-          "    ray_direction = lamp_direction",
-          "  end",
+          *aim,
+          "  end"
+        ]
+        if lamps.glare
+          glare = [
+            *glare_direction(lamps, images).map { |line| "  #{line}" },
+            "  lamp_density = max(dot(hit_normal, lamp_direction), 0.0) * #{float(1 / Math::PI)}",
+            "  if lamp_density > 0.0",
+            *panorama(sky, "lamp_direction", images).map { |line| "    #{line}" },
+            "    lamp_light = throughput * hit_color * #{vector(sky.tint)} * #{decoded(sky)}",
+            *glare_density(lamps, "lamp_direction", images).map { |line| "    #{line}" },
+            "    lamp_light = lamp_light * (lamp_density / (lamp_density + glare_density))",
+            *dim,
+            "    lamp_limit = 1000000000.0",
+            *aim,
+            "  end"
+          ]
+          lamp = lamps.shapes.any? ? ["  if lamp_choice >= #{float(lamps.odds)}", *glare.map { |line| "  #{line}" }, "  else", *lamp.map { |line| "  #{line}" }, "  end"] : glare
+        end
+        [
+          *("diffuse_surfaces += 1" if clamp),
+          "scatter_density = max(dot(hit_normal, ray_direction), 0.0) * #{float(1 / Math::PI)}",
+          "if depth + 1 < uniforms.max_depth",
+          *random("  ", "lamp_first", 6),
+          *random("  ", "lamp_second", 7),
+          *random("  ", "lamp_choice", 8),
+          *lamp,
           "end"
         ]
       end
       private_class_method :lamp_light
+
+      # Mirrors Glare#direction.
+      def glare_direction(lamps, images)
+        glare = lamps.glare
+        rows = glare.picks.length / PICKS_WIDTH
+        [
+          "pick = (lamp_choice - #{float(lamps.odds)}) * #{float(rows / (1 - lamps.odds))}",
+          "place = vec2(fract(pick) * #{float(PICKS_WIDTH)}, min(pick, #{float(rows - 1)}))",
+          read_image(images.length - 2, PICKS_WIDTH, rows),
+          "lamp_turn = (floor(texel.x * 255.0 + texel.y * 65280.0 + 0.5) + lamp_first) * #{float(2 * Math::PI / glare.columns)} - #{float(Math::PI)}",
+          "lamp_descent = (floor(texel.z * 255.0 + texel.w * 65280.0 + 0.5) + lamp_second) * #{float(Math::PI / glare.rows)}",
+          "lamp_direction = vec3(sin(lamp_descent) * sin(lamp_turn), cos(lamp_descent), sin(lamp_descent) * cos(lamp_turn) * -1.0)"
+        ]
+      end
+      private_class_method :glare_direction
 
       # Mirrors the lamp_point method of the shape.
       def lamp_point(shape)
@@ -1757,7 +1959,7 @@ module Caustics
 
       # The area over which all lamps together would shine as bright as this one.
       def spread(lamps, object)
-        lamps.shapes.include?(object) ? format("%.9e", lamps.power / object.material.emission.length) : "0.0"
+        lamps.shapes.include?(object) ? format("%.9e", lamps.power / object.material.emission.length / lamps.odds) : "0.0"
       end
       private_class_method :spread
 
@@ -1990,3 +2192,5 @@ module Caustics
   end
   private_class_method :vec
 end
+
+require_relative "caustics/hdr_texture"

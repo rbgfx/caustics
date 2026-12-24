@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Read HDR images in the Radiance format (`.hdr`) in `image_texture` and `background sky:`. A sun can now be as bright as it is, and cast shadows. Every engine supports them.
+- Aim at the bright parts of a panorama, such as the sun or a window, in every engine. A model in a room that a window lights has less noise with 16 samples than it had with 64, and a sample takes about a third longer. The brightness is the same, but the noise pattern of these scenes changes. Scenes without a panorama, and with one that has no such parts, do not change.
+- Apply `clamp:` to the light of these bright parts, as to that of lamps.
+
 ## [0.4.0] - 2026-12-25
 
 - Aim at lamps in the `:rlsl_c` and `:metal` engines too. `scenes/cornell.rb` with 64 samples now has the noise that it had with 1024, in a tenth of the time. The brightness is the same, but the noise pattern of scenes with lamps changes.
