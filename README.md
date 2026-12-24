@@ -21,6 +21,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 - OBJ and glTF models with their materials, through optional Riggle.
 - Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
+- A denoiser for images with few samples.
 - Process-parallel rendering where <code>fork</code> is available.
 - Interactive preview with progressive sampling.
 - Ruby, rlsl C, and Metal command-line engines.
@@ -201,6 +202,21 @@ This removes real light. With `clamp: 2`, `scenes/cornell.rb` needs about a quar
 samples for the same noise, but is 4.5% darker. The bright spot below a glass ball nearly
 disappears. Direct light and lamps that the camera sees in a mirror keep their brightness.
 A lower limit removes more. Leave it out for a final image.
+
+### Smoother images from few samples
+
+Pass `denoise: true`, or `--denoise` on the command line, to smooth the noise that is left:
+
+~~~ruby
+Caustics.render(scene, width: 320, height: 180, spp: 8, workers: 4, denoise: true).write("out.png")
+~~~
+
+It averages neighboring pixels that show the same surface, so edges and textures stay
+sharp. In our test scenes, the error was as small as that of a render with two to thirteen
+times the samples that take the same time. A room with lamps gains most, and a blurred background
+least. Noise inside of glass stays, and small shadows and faint reflections soften, so
+compare with a render that has more samples before you rely on such details. From about 256
+samples on it no longer helps. It needs the Ruby engine and at least 2 samples.
 
 ## Engines
 

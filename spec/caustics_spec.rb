@@ -56,6 +56,10 @@ RSpec.describe Caustics do
         [["render", scene, "--engine", "gpu"], /unknown engine: gpu/],
         [["render", scene, "--clamp", "0"], /--clamp must be positive/],
         [["codegen", scene, "--clamp", "2"], /--clamp is only valid with render/],
+        [["bench", scene, "--denoise"], /--denoise is only valid with render/],
+        [["render", scene, "--denoise", "--engine", "rlsl_c"], /--denoise needs the ruby engine/],
+        [["render", scene, "--denoise", "--spp", "1"], /at least 2 samples/],
+        [["render", scene, "--denoise", "--progress-gif"], /does not work with --progress-gif/],
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
         [["render", scene, "-o", File.join(directory, "out.jpg")], /unknown image format/],
         [["codegen", stripes], /textures of Caustics/]
@@ -641,6 +645,54 @@ RSpec.describe Caustics do
       end.new(color: Caustics::Vec3.new(0.5, 0.5, 0.5))
 
       expect(floor_light(spp: 4, material: upward) { sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([0.5, 0.5, 0.5]) }).to be_within(0.005).of(0.25)
+    end
+  end
+
+  describe "denoising" do
+    room = Caustics::Scene.build do
+      background sky: false
+      camera from: [0, 2, 5], to: [0, 0.8, 0], fov: 40
+      plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian(checker([0.8, 0.8, 0.8], [0.1, 0.3, 0.1]))
+      sphere center: [-0.7, 0.7, 0], radius: 0.7, material: lambertian([0.8, 0.3, 0.2])
+      sphere center: [0.9, 0.6, 0], radius: 0.6, material: metal([0.9, 0.9, 0.9], fuzz: 0.2)
+      sphere center: [2, 4, 3], radius: 0.8, material: diffuse_light([20, 20, 20])
+    end
+    size = { width: 64, height: 48 }
+    channels = ->(image) { image.bytes.bytes.each_slice(4).flat_map { |pixel| pixel.first(3) } }
+    error = ->(image, truth) { channels.call(image).zip(channels.call(truth)).sum { |value, right| (value - right)**2 } }
+
+    it "comes closer to an image with many samples, in every part of it" do
+      truth = Caustics.render(room, **size, spp: 256, seed: 7, workers: 4)
+      plain, denoised = [false, true].map { |denoise| Caustics.render(room, **size, spp: 4, denoise: denoise) }
+
+      expect(error.call(denoised, truth)).to be < error.call(plain, truth) / 3
+      brightness = [truth, denoised].map { |image| channels.call(image).sum { |value| value.fdiv(255)**2 } }
+      expect(brightness.last).to be_within(brightness.first * 0.05).of(brightness.first)
+    end
+
+    it "does not depend on the number of workers" do
+      images = [1, 3].map { |workers| Caustics.render(room, **size, spp: 2, denoise: true, workers: workers).bytes }
+
+      expect(images.uniq.length).to eq(1)
+    end
+
+    it "keeps what has no noise" do
+      picture = Tessel::Image.new(4, 4)
+      16.times { |index| picture[index % 4, index / 4] = [index * 16, 255 - index * 16, index.even? ? 0 : 255, 255] }
+      screen = Caustics::Scene.build do
+        background sky: false
+        camera from: [0, 0, 2], to: [0, 0, 0], fov: 40
+        mesh positions: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], indices: [0, 1, 2, 0, 2, 3],
+             uvs: [[0, 1], [1, 1], [1, 0], [0, 0]], material: diffuse_light(image_texture(picture))
+      end
+      plain, denoised = [false, true].map { |denoise| Caustics.render(screen, width: 5, height: 5, spp: 2, denoise: denoise) }
+
+      expect(channels.call(denoised).zip(channels.call(plain)).map { |left, right| (left - right).abs }.max).to be <= 40
+    end
+
+    it "rejects what it cannot smooth" do
+      expect { Caustics.render(room, **size, spp: 1, denoise: true) }.to raise_error(ArgumentError, /at least 2 samples/)
+      expect { Caustics.render(room, **size, spp: 2, denoise: true, engine: :rlsl_c) }.to raise_error(Caustics::UnsupportedError, /:ruby engine/)
     end
   end
 

@@ -16,6 +16,7 @@ seed = 42
 max_depth = 8
 engines = [:ruby]
 clamp = nil
+denoise = false
 progress_gif = false
 parser = OptionParser.new do |options|
   options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
@@ -27,6 +28,7 @@ parser = OptionParser.new do |options|
   options.on("--seed N", Integer, "Random seed, #{seed} by default") { |value| seed = value }
   options.on("--max-depth N", Integer, "Bounces per path, #{max_depth} by default") { |value| max_depth = value }
   options.on("--clamp LIGHT", Float, "Limit of indirect lamp light, against bright specks; try 2") { |value| clamp = value }
+  options.on("--denoise", "Smooth the noise that few samples leave; ruby engine only") { denoise = true }
   options.on("--engine NAME", "ruby, rlsl_c or metal; bench accepts a comma separated list") { |value| engines = value.split(",").map { |name| name.to_sym } }
   options.on("--progress-gif", "Write a cumulative frame after every sample") { progress_gif = true }
 end
@@ -45,6 +47,12 @@ abort "caustics: scene file not found: #{path}" unless File.file?(path)
 abort "caustics: size, spp, workers and max-depth must be positive" unless [*size, spp, workers, max_depth].all?(&:positive?)
 abort "caustics: --clamp must be positive" if clamp && !(clamp.positive? && clamp.finite?)
 abort "caustics: --clamp is only valid with render" if clamp && command != "render"
+if denoise
+  abort "caustics: --denoise is only valid with render" if command != "render"
+  abort "caustics: --denoise needs the ruby engine" if engines != [:ruby]
+  abort "caustics: --denoise needs at least 2 samples per pixel" if spp < 2
+  abort "caustics: --denoise does not work with --progress-gif" if progress_gif
+end
 abort "caustics: unknown engine: #{engines.join(",")}" unless engines.any? && (engines - %i[ruby rlsl_c metal]).empty?
 abort "caustics: --progress-gif is only valid with render" if progress_gif && command != "render"
 if %w[render preview].include?(command)
@@ -101,7 +109,7 @@ begin
       end
     else
       Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
-                      workers: workers, seed: seed, engine: engines.first, clamp: clamp, progress: progress).write(output)
+                      workers: workers, seed: seed, engine: engines.first, clamp: clamp, denoise: denoise, progress: progress).write(output)
     end
     puts output
   when "bench"

@@ -3,6 +3,7 @@
 require "tessel"
 
 require_relative "caustics/version"
+require_relative "caustics/denoiser"
 
 module Caustics
   class Error < StandardError; end
@@ -986,11 +987,22 @@ module Caustics
   module Renderer
     module_function
 
-    def render(scene, width:, height:, spp:, max_depth:, seed: 42, clamp: nil, progress: nil)
-      Tessel::Image.from_rgba(width, height, render_rows(scene, width: width, height: height, y_range: 0...height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, progress: progress))
+    def render(scene, width:, height:, spp:, max_depth:, seed: 42, clamp: nil, denoise: false, progress: nil)
+      image(render_rows(scene, width: width, height: height, y_range: 0...height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise, progress: progress), width, height, denoise)
     end
 
-    def render_rows(scene, width:, height:, y_range:, spp:, max_depth:, seed:, clamp: nil, progress: nil)
+    # Makes an image from all rows of #render_rows.
+    def image(data, width, height, denoise)
+      data = Denoiser.new(data, width, height).pixels.map { |color| encode(color) }.join if denoise
+      Tessel::Image.from_rgba(width, height, data)
+    end
+
+    def encode(color)
+      [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
+    end
+
+    # Returns the bytes of each pixel, or with denoise: what a Denoiser needs to know about it.
+    def render_rows(scene, width:, height:, y_range:, spp:, max_depth:, seed:, clamp: nil, denoise: false, progress: nil)
       raise ArgumentError, "dimensions, spp and max_depth must be positive" unless [width, height, spp, max_depth].all? { |value| value.is_a?(Integer) && value.positive? }
       data = "".b
       scene.rebuild_acceleration!
@@ -1001,13 +1013,16 @@ module Caustics
         (0...width).each do |x|
           rng = Sampler.new(seed ^ ((y * width + x) * 0x9e37_79b9))
           color = Vec3.new
+          record = Denoiser::Record.new if denoise
           spp.times do
             rng.next_path
             ray = camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
-            color += trace(ray, scene, lamps, rng, max_depth, clamp)
+            sample = trace(ray, scene, lamps, rng, max_depth, clamp, record)
+            color += sample
+            record&.add(sample)
           end
           color = color / spp
-          row << [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
+          row << (record ? record.pack(color) : encode(color))
         end
         block_given? ? yield(row) : data << row
         progress.call(y + 1, height) if progress
@@ -1016,24 +1031,32 @@ module Caustics
     end
 
     # clamp limits what a path finds after a diffuse surface, except for the light that this
-    # surface gets straight from a lamp.
-    def trace(ray, scene, lamps, rng, depth, clamp)
+    # surface gets straight from a lamp. The record notes the first surface that is neither a
+    # mirror nor glass.
+    def trace(ray, scene, lamps, rng, depth, clamp, record = nil)
       attenuation = Vec3.new(1, 1, 1)
       diffuse_surfaces = 0
       gathered = Vec3.new
       scattered_density = nil
       depth.times do |bounce|
         hit = scene.hit(ray, 0.001, Float::INFINITY)
-        return gathered + attenuation * background(ray, scene) unless hit
+        unless hit
+          light = attenuation * background(ray, scene)
+          record&.see(light)
+          return gathered + light
+        end
+        record&.travel(ray, hit)
         material = hit.material
         emission = material.emission
         if emission.respond_to?(:value)
           light = attenuation * material.emission_at(hit)
+          record&.glow(light)
           light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
           gathered += light
         elsif emission.dot(emission).positive?
           light = attenuation * emission * (scattered_density ? lamps.share(ray, hit, scattered_density) : 1.0)
           light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
+          record&.see(attenuation * emission, hit.normal)
           return gathered + light
         end
         material = material.pick(hit, rng) if material.is_a?(MetalMap)
@@ -1041,6 +1064,7 @@ module Caustics
         return gathered unless scattered
         ray, color = scattered
         attenuation *= color
+        record&.see(attenuation, hit.normal) unless material.kind == :dielectric || (material.kind == :metal && material.fuzz <= 0.05)
         next unless lamps
 
         # A subclass or another object may scatter in its own way.
@@ -1066,7 +1090,7 @@ module Caustics
       t = 0.5 * (ray.direction.normalize.y + 1)
       Vec3.new(1, 1, 1) * (1 - t) + Vec3.new(0.5, 0.7, 1.0) * t
     end
-    private_class_method :trace, :limit, :background
+    private_class_method :encode, :trace, :limit, :background
   end
 
   class Accumulator
@@ -1092,8 +1116,8 @@ module Caustics
     module Parallel
       module_function
 
-      def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, clamp: nil, progress: nil)
-        return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
+      def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, clamp: nil, denoise: false, progress: nil)
+        return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
 
         count = [workers, height].min
         jobs = Array.new(count) { |first| (first...height).step(count) }
@@ -1104,7 +1128,7 @@ module Caustics
             reader.close
             writer.sync = true
             begin
-              Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp) { |row| writer.write(row) }
+              Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise) { |row| writer.write(row) }
               writer.close
               exit! 0
             rescue StandardError
@@ -1115,7 +1139,7 @@ module Caustics
           writer.close
           children << [reader, pid, range]
         end
-        row_size = width * 4
+        row_size = width * (denoise ? Denoiser::Record::SIZE : 4)
         parts = children.map { "".b }
         pending = children.map(&:first)
         completed = 0
@@ -1134,7 +1158,7 @@ module Caustics
           raise Error, "render worker failed" unless status.success? && bytes.bytesize == range.size * row_size
         end
         data = Array.new(height) { |y| parts[y % count].byteslice(y / count * row_size, row_size) }.join
-        Tessel::Image.from_rgba(width, height, data)
+        Renderer.image(data, width, height, denoise)
       ensure
         children&.each do |reader, pid, _range|
           reader.close unless reader.closed?
@@ -1904,7 +1928,7 @@ module Caustics
     window&.close
   end
 
-  def render(scene, width:, height:, spp: 1, max_depth: 8, engine: :ruby, workers: 1, seed: 42, clamp: nil, progress: nil)
+  def render(scene, width:, height:, spp: 1, max_depth: 8, engine: :ruby, workers: 1, seed: 42, clamp: nil, denoise: false, progress: nil)
     workers = Integer(workers)
     seed = Integer(seed)
     raise ArgumentError, "workers must be positive" unless workers.positive?
@@ -1912,8 +1936,10 @@ module Caustics
     clamp &&= Float(clamp)
     raise ArgumentError, "clamp must be positive and finite" unless clamp.nil? || (clamp.positive? && clamp.finite?)
     raise ArgumentError, "progress must respond to call" if progress && !progress.respond_to?(:call)
+    raise ArgumentError, "denoise needs at least 2 samples per pixel" if denoise && spp < 2
+    raise UnsupportedError, "denoise needs the :ruby engine" if denoise && engine.to_sym != :ruby
     case engine.to_sym
-    when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, clamp: clamp, progress: progress)
+    when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, clamp: clamp, denoise: denoise, progress: progress)
     when :rlsl_c then Engines::RlslC.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
     when :metal then Engines::Metal.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
     else raise ArgumentError, "unknown engine: #{engine}"
