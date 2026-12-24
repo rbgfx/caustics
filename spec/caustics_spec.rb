@@ -46,6 +46,8 @@ RSpec.describe Caustics do
     run = ->(*arguments) { Open3.capture3(ENV.to_h, RbConfig.ruby, "exe/caustics", *arguments, chdir: root) }
     scene = File.join(root, "scenes", "shader.rb")
     Dir.mktmpdir do |directory|
+      stripes = File.join(directory, "stripes.rb")
+      File.write(stripes, "SCENE = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian(Class.new { def value(point) = point }.new) }")
       [
         [["render"], /scene file is required/],
         [["render", "missing.rb"], /scene file not found: missing\.rb/],
@@ -56,7 +58,7 @@ RSpec.describe Caustics do
         [["codegen", scene, "--clamp", "2"], /--clamp is only valid with render/],
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
         [["render", scene, "-o", File.join(directory, "out.jpg")], /unknown image format/],
-        [["codegen", File.join(root, "scenes", "weekend.rb")], /spheres/]
+        [["codegen", stripes], /textures of Caustics/]
       ].each do |arguments, message|
         _stdout, stderr, status = run.call(*arguments)
         expect(status.exitstatus).to eq(1)
@@ -473,23 +475,25 @@ RSpec.describe Caustics do
     end
   end
 
-  it "handles one-pixel images and rejects unsupported shader materials" do
-    scene = Caustics::Scene.new
-    expect(Caustics.render(scene, width: 1, height: 1).bytes.bytesize).to eq(4)
-    textured = Caustics::Scene.build do
-      sphere center: [0, 0, 0], radius: 1, material: lambertian(checker([1, 0, 0], [0, 1, 0]))
-    end
-    expect { Caustics::Engines::ShaderCodegen.generate(textured) }
-      .to raise_error(Caustics::UnsupportedError, /without textures/)
+  it "handles one-pixel images" do
+    expect(Caustics.render(Caustics::Scene.new, width: 1, height: 1).bytes.bytesize).to eq(4)
+  end
 
-    corners = { positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], uvs: [[0, 0]] * 3 }
-    image = Caustics::ImageTexture.new(image: Tessel::Image.new(1, 1))
-    [{ material: scene.diffuse_light(image) }, { material: scene.lambertian, opacity: image },
-     { material: Caustics::MetalMap.new(color: Caustics::Vec3.new(1, 1, 1), image: image) }].each do |look|
-      cutout = Caustics::Scene.new
-      cutout.mesh(**corners, **look)
-      expect { Caustics::Engines::ShaderCodegen.generate(cutout) }.to raise_error(Caustics::UnsupportedError, /without textures/)
-    end
+  it "names what the shader engines cannot draw" do
+    fog = Class.new { def bounding_box = Caustics::Aabb.new(minimum: Caustics::Vec3.new, maximum: Caustics::Vec3.new) }
+    stub_const("Fog", fog)
+    stripes = Class.new { def value(_point) = Caustics::Vec3.new(1, 0, 0) }.new
+    striped = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian(stripes) }
+    foggy = Caustics::Scene.new.tap { |scene| scene.objects << fog.new }
+
+    expect { Caustics::Engines::ShaderCodegen.generate(striped) }.to raise_error(Caustics::UnsupportedError, /textures of Caustics/)
+    expect { Caustics::Engines::ShaderCodegen.generate(foggy) }.to raise_error(Caustics::UnsupportedError, /cannot draw Fog/)
+  end
+
+  it "scatters a ray that would have no direction in the shader engines" do
+    scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian }
+
+    expect(Caustics::Engines::ShaderCodegen.generate(scene)).to match(/if dot\(ray_direction, ray_direction\) < [\d.]+\s+ray_direction = hit_normal/)
   end
 
   it "generates RLSL source for constant-colored spheres" do
@@ -711,8 +715,36 @@ RSpec.describe Caustics do
       sheet.call(0.05, -1.25, material: dielectric(1.5, tint: [0.4, 0.9, 0.6]))
       plane(point: [0, 0, -1], normal: [0, 0, 1], material: lambertian([0.2, 0.5, 0.9]))
     end
+    patterns = Caustics::Scene.build do
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [-0.7, 0.7, 0], radius: 0.65, material: metal(noise_texture(scale: 3), fuzz: 0.4))
+      sphere(center: [0.7, 0.7, 0], radius: 0.65, material: diffuse_light(checker([0.9, 0.4, 0.1], [0.1, 0.2, 0.8], scale: 3)))
+      sphere(center: [-0.7, -0.7, 0], radius: 0.65, material: lambertian(noise_texture(scale: 2, seed: 7)))
+      sphere(center: [0.7, -0.7, 0], radius: 0.65, material: lambertian(checker([0.9, 0.9, 0.9], [0.1, 0.5, 0.2], scale: 2)))
+    end
+    # Each quarter is a sheet with an image, whose left and right half have different colors.
+    images = Caustics::Scene.build do
+      background(sky: false)
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [3, 3, 5], radius: 2, material: diffuse_light([6, 5, 4]))
+      picture = ->(*pixels, **options) { image_texture(Tessel::Image.from_rgba(2, 1, pixels.flatten.pack("C*")), **options) }
+      sheet = lambda do |left, bottom, **look|
+        points = [[left, bottom, 0], [left + 1.2, bottom, 0], [left + 1.2, bottom + 1.2, 0], [left, bottom + 1.2, 0]]
+        mesh(positions: points, indices: [0, 1, 2, 0, 2, 3], uvs: [[0, 1], [1, 1], [1, 0], [0, 0]], **look)
+      end
+      colors = picture.call([230, 60, 20, 255], [20, 200, 90, 255], tint: [1, 0.8, 1])
+      plane(point: [0, 0, -1], normal: [0, 0, 1], material: lambertian(picture.call([90, 90, 200, 255], [200, 90, 90, 255], scale: 3)))
+      sheet.call(-1.25, 0.05, material: lambertian(colors))
+      sheet.call(0.05, 0.05, material: Caustics::MetalMap.new(color: colors, image: picture.call([0, 90, 255, 255], [0, 0, 40, 255])))
+      sheet.call(-1.25, -1.25, material: lambertian([0.9, 0.9, 0.2]), opacity: picture.call([0, 0, 0, 200], [0, 0, 0, 60]))
+      sheet.call(0.05, -1.25, material: Caustics::Material.new(color: vec([0.4, 0.4, 0.4]), emission: colors),
+                 opacity: Caustics::Opacity.new(1, image: picture.call([0, 0, 0, 128], [0, 0, 0, 127]), cutoff: 0.5))
+    end
+    scenes = [ball, blurred, lit, mirrors, glass, flat, waves]
+    require "rlsl"
+    scenes.push(patterns, images) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
-    [ball, blurred, lit, mirrors, glass, flat, waves].each do |scene|
+    scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|
         ENV["XDG_CACHE_HOME"] = directory
         [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|
@@ -747,6 +779,28 @@ RSpec.describe Caustics do
       mesh positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian
     end
     expect { Caustics.render(scene, width: 1, height: 1, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /RLSL 1\.1\.0/)
+  end
+
+  it "asks for a newer RLSL when it cannot read images or draw noise" do
+    require "rlsl"
+    stub_const("RLSL::VERSION", "1.0.1")
+    [Caustics::Scene.new.noise_texture, Caustics::ImageTexture.new(image: Tessel::Image.new(1, 1))].each do |texture|
+      scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian(texture) }
+
+      expect { Caustics.render(scene, width: 1, height: 1, engine: :rlsl_c) }.to raise_error(Caustics::UnsupportedError, /RLSL 1\.1\.0/)
+    end
+  end
+
+  it "counts the images that Metal can hold" do
+    require "rlsl"
+    Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)
+    stub_const("Metaco", Module.new { def self.read_pixels = nil })
+    stub_const("RLSL::VERSION", "1.1.0")
+    allow(Caustics::Engines::Metal).to receive(:require)
+    scene = Caustics::Scene.new
+    17.times { |x| scene.sphere(center: [x, 0, 0], radius: 0.4, material: scene.lambertian(scene.image_texture(Tessel::Image.new(1, 1)))) }
+
+    expect { Caustics.render(scene, width: 1, height: 1, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /at most 16 images.*17/)
   end
 
   it "produces deterministic Perlin noise textures" do

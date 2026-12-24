@@ -13,7 +13,7 @@
 
 ***
 
-Caustics is a small ray tracer for experimenting with cameras, materials, textures, acceleration, and renderer backends. The Ruby engine is the reference implementation; optional RLSL and Metal engines cover a deliberately smaller shader subset.
+Caustics is a small ray tracer for experimenting with cameras, materials, textures, acceleration, and renderer backends. The Ruby engine is the reference implementation; optional RLSL and Metal engines render the same scenes many times faster.
 
 ## Features
 
@@ -48,8 +48,8 @@ gem install caustics
 ### Requirements
 
 - Ruby 3.1 or newer.
-- The `:rlsl_c` engine requires [RLSL](https://github.com/rbgfx/rlsl) 1.0.1 or newer.
-- The `:metal` engine requires RLSL (1.1.0 or newer for meshes), [Metaco](https://github.com/rbgfx/metaco) 0.3.0 or newer, and macOS with a Metal-capable device.
+- The `:rlsl_c` engine requires [RLSL](https://github.com/rbgfx/rlsl) 1.0.1 or newer, and 1.1.0 or newer for image and noise textures.
+- The `:metal` engine requires RLSL (1.1.0 or newer for meshes and textures), [Metaco](https://github.com/rbgfx/metaco) 0.3.0 or newer, and macOS with a Metal-capable device.
 
 ## Quick Start
 
@@ -208,19 +208,20 @@ A lower limit removes more. Leave it out for a final image.
 caustics bench scenes/shader.rb --size 64x36 --spp 2 --engine ruby,rlsl_c
 caustics render scenes/shader.rb --engine rlsl_c --size 400x225 --spp 2 --max-depth 2 -o out.png
 caustics codegen scenes/shader.rb
-caustics render scenes/glass.rb --engine rlsl_c --size 400x225 --spp 256 -o glass.png
+caustics render scenes/weekend.rb --engine rlsl_c --size 400x225 --spp 256 -o weekend.png
 ~~~
 
 The <code>:rlsl_c</code> and <code>:metal</code> engines support meshes, triangles, and
-quads, with smooth normals, vertex colors, and an `opacity:` number, and up to 500
-spheres, planes, and triangles that emit light. Every material works in a constant color,
-and so does every camera option. The engines converge to the image of the Ruby engine, but
-draw different random numbers and need somewhat more samples.
+quads, with smooth normals, vertex colors, and opacity, and up to 500
+spheres, planes, and triangles that emit light. Every material, texture, and camera option
+works, and so do models with their textures. The engines converge to the image of the Ruby
+engine, but draw different random numbers and need somewhat more samples.
 
-Textures raise `Caustics::UnsupportedError`. A model renders if its file has no textures, or
-if you replace its materials with `material:`. Preparing a mesh takes time before the first
-sample: about one second for 2,000 triangles and five seconds for 10,000. The Metal engine
-requires a Metal-capable macOS host.
+The example above takes two to three seconds, or a fifth of the time of the Ruby engine with
+16 samples. Preparing a mesh takes time before the first sample: about one second for
+2,000 triangles and five seconds for 10,000. The Metal engine requires a Metal-capable macOS
+host and reads up to 16 images. A material or texture class of your own raises
+`Caustics::UnsupportedError`.
 
 ## Development
 

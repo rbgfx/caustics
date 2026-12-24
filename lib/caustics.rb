@@ -303,7 +303,7 @@ module Caustics
   end
 
   class Triangle
-    attr_reader :a, :b, :c, :material, :normal, :normals, :colors, :opacity
+    attr_reader :a, :b, :c, :material, :normal, :normals, :uvs, :colors, :opacity
 
     def initialize(a:, b:, c:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
       @a, @b, @c, @material = a, b, c, material
@@ -450,6 +450,8 @@ module Caustics
   # A surface that is metal in some places. As in glTF, the blue channel of the image tells where,
   # and the green channel how rough the metal is.
   class MetalMap < Material
+    attr_reader :image, :metallic, :roughness
+
     def initialize(color:, image:, metallic: 1, roughness: 1, emission: Vec3.new(0, 0, 0))
       super(color: color, emission: emission)
       @image, @metallic, @roughness = image, metallic, roughness
@@ -471,7 +473,7 @@ module Caustics
 
   # Lets a part of the rays pass through a triangle: at random, or where alpha is below a cutoff.
   class Opacity
-    attr_reader :alpha, :image
+    attr_reader :alpha, :image, :cutoff
 
     def initialize(alpha, image: nil, cutoff: nil)
       @alpha, @image, @cutoff = Float(alpha), image, cutoff
@@ -751,11 +753,15 @@ module Caustics
   end
 
   class Texture
+    attr_reader :first, :second, :scale
+
     def initialize(first:, second:, scale: 1) = (@first, @second, @scale = first, second, scale)
     def value(point) = ((Math.sin(point.x * @scale * Math::PI) * Math.sin(point.z * @scale * Math::PI)).negative? ? @second : @first)
   end
 
   class ImageTexture
+    attr_reader :image, :scale, :tint
+
     def initialize(image:, scale: 1, tint: Vec3.new(1, 1, 1))
       @image, @scale, @tint = image, Float(scale), tint
       raise ArgumentError, "image texture scale must be positive" unless @scale.positive?
@@ -848,6 +854,8 @@ module Caustics
   end
 
   class Perlin
+    attr_reader :vectors, :x, :y, :z
+
     def initialize(seed = 42)
       rng = Rng.new(seed)
       @vectors = Array.new(256) { Vec3.random_unit(rng) }
@@ -898,6 +906,8 @@ module Caustics
   end
 
   class NoiseTexture
+    attr_reader :scale, :noise
+
     def initialize(scale: 1, seed: 42)
       @scale = Float(scale)
       raise ArgumentError, "noise texture scale must be finite and positive" unless @scale.finite? && @scale.positive?
@@ -1140,24 +1150,27 @@ module Caustics
       SEEDS = 65_536
       # Up to this number, testing every triangle is faster than searching for the closest one.
       FEW_TRIANGLES = 32
-      private_constant :FEW_TRIANGLES
+      TEXTURES = [Texture, ImageTexture, NoiseTexture].freeze
+      private_constant :FEW_TRIANGLES, :TEXTURES
 
       module_function
 
       # Returns one fragment that includes its constants.
       def generate(scene, **options)
-        constants, fragment = sources(scene, **options)
+        constants, fragment, = sources(scene, **options)
         header, body = fragment.split("\n", 2)
         [header, *constants, body].join("\n")
       end
 
-      # Returns the lines of the constants and the fragment that reads them. A target copies
-      # constants inside of a fragment for every pixel.
+      # Returns the lines of the constants, the fragment that reads them, and the images that it
+      # reads from the uniforms image_0, image_1, and so on. A target copies constants inside of
+      # a fragment for every pixel.
       def sources(scene, max_objects: 500, camera: scene.camera, clamp: nil)
         objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
         objects.each { |object| check(object) }
         triangles, shapes = objects.partition { |object| object.is_a?(Triangle) }
-        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity }
+        paints = objects.map(&:material).select { |material| textured?(material) }.uniq
+        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity || (triangle.uvs && textured?(triangle.material)) }
           triangles, shapes = [], objects
         end
         if shapes.length + triangles.count { |triangle| light?(triangle.material) } > max_objects
@@ -1166,18 +1179,25 @@ module Caustics
         lights, surfaces = objects.partition { |object| light?(object.material) }
         lamps = Lamps.of(scene) if surfaces.any? { |object| object.material.kind == :lambertian }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
+        metal ||= paints.any?(MetalMap)
+        images = [*paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
+                  *triangles.map { |triangle| triangle.opacity&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
         properties = lambda do |object|
           material = object.material
           {
-            "hit_color" => vector(light?(material) ? material.emission : material.color),
+            "hit_color" => vector(light?(material) ? material.emission : base_color(material)),
+            **(paints.any? ? { "hit_paint" => paints.index(material) || -1 } : {}),
             **(lights.any? ? { "hit_light" => light?(material) } : {}),
             **(lamps ? { "hit_spread" => spread(lamps, object) } : {}),
             **(metal ? { "hit_fuzz" => float(material.kind == :metal ? material.fuzz : -1) } : {}),
             **(glass ? { "hit_index" => float(material.kind == :dielectric ? material.index : 0) } : {})
           }
         end
-        constants, search = triangles.any? ? mesh(triangles, camera, properties, !lamps.nil?) : [[], []]
+        constants, search = triangles.any? ? mesh(triangles, camera, properties, images, !lamps.nil?) : [[], []]
+        noises = paints.flat_map { |material| [material.color, material.emission] }.grep(NoiseTexture).map(&:noise).uniq
+        constants += noises.each_with_index.flat_map { |noise, index| noise_tables(noise, index) }
         smooth = triangles.any?(&:normals)
+        wrapped = images.any? && triangles.any?(&:uvs)
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -1207,6 +1227,8 @@ module Caustics
         lines << "    hit_spread = 0.0" if lamps
         lines << "    hit_fuzz = -1.0" if metal
         lines << "    hit_index = 0.0" if glass
+        lines << "    hit_paint = -1" if paints.any?
+        lines << "    hit_uv = vec3(0.0, 0.0, 0.0)" if wrapped
         shapes.each_with_index do |object, index|
           surface = properties.call(object).map { |name, value| "#{name} = #{value}" }
           lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
@@ -1218,12 +1240,13 @@ module Caustics
             *(lamp_reached if lamps),
             "    #{"els" if lamps}if hit_light",
             *(lamp_share if lamps),
-            *(lamps && clamp ? clamped_light(clamp) : "      radiance += throughput * hit_color"),
+            *(lamps && clamp ? ["found = throughput * hit_color", *clamped_light(clamp)].map { |line| "      #{line}" } : "      radiance += throughput * hit_color"),
             "      depth = uniforms.max_depth"
           ])
         end
         lines.concat([
           lights.any? ? "    elsif hit" : "    if hit",
+          *paints.each_with_index.flat_map { |material, index| paint(material, index, images, noises, wrapped, lamps && clamp) }.map { |line| "      #{line}" },
           *("      refraction_ratio = 1.0 / max(hit_index, 0.000001)" if glass),
           *("      hit_shade = hit_normal" if smooth),
           *("      hit_normal = hit_face" if smooth),
@@ -1255,21 +1278,133 @@ module Caustics
           "average = radiance / (uniforms.spp + 0.0)",
           "vec3(sqrt(average.x), sqrt(average.y), sqrt(average.z))"
         ])
-        [constants, lines.join("\n")]
+        [constants, lines.join("\n"), images]
       end
 
       def check(object)
-        known = [Sphere, Plane, Triangle].any? { |type| object.is_a?(type) }
-        unless known && plain?(object.material) && !(object.is_a?(Triangle) && object.opacity&.image)
-          raise UnsupportedError, "shader engines support spheres, planes, triangles, quads, and meshes without textures only"
-        end
+        raise UnsupportedError, "shader engines cannot draw #{object.class}" unless [Sphere, Plane, Triangle].any? { |type| object.is_a?(type) }
+
+        material = object.material
+        known = %i[lambertian metal dielectric light].include?(material.kind) && [material.color, material.emission].all? { |value| [Vec3, *TEXTURES].any? { |type| value.is_a?(type) } }
+        raise UnsupportedError, "shader engines only draw the materials and textures of Caustics" unless known
       end
       private_class_method :check
 
-      def plain?(material)
-        !material.is_a?(MetalMap) && [material.color, material.emission].all?(Vec3) && %i[lambertian metal dielectric light].include?(material.kind)
+      def textured?(material) = material.is_a?(MetalMap) || [material.color, material.emission].any? { |value| !value.is_a?(Vec3) }
+      private_class_method :textured?
+
+      # Returns what #paint multiplies by the texture.
+      def base_color(material)
+        color = material.color
+        return color if color.is_a?(Vec3)
+
+        color.is_a?(ImageTexture) ? color.tint : Vec3.new(1, 1, 1)
       end
-      private_class_method :plain?
+      private_class_method :base_color
+
+      # Returns the lines that read the textures of one material where a ray hits it.
+      def paint(material, index, images, noises, wrapped, clamp)
+        body = []
+        unless material.emission.is_a?(Vec3)
+          glow = material.emission.is_a?(ImageTexture) ? vector(material.emission.tint) : "vec3(1.0, 1.0, 1.0)"
+          body.concat(["found = throughput * #{glow}", *texture(material.emission, "found", images, noises, wrapped)])
+          body.concat(clamp ? clamped_light(clamp) : ["radiance += found"])
+          body << "depth = uniforms.max_depth" if material.kind == :light
+        end
+        body.concat(texture(material.color, "hit_color", images, noises, wrapped)) unless material.color.is_a?(Vec3)
+        body.concat(metal_map(material, images, wrapped)) if material.is_a?(MetalMap)
+        ["if hit_paint == #{index}", *body.map { |line| "  #{line}" }, "end"]
+      end
+      private_class_method :paint
+
+      # Returns the lines that multiply a variable by the value of a texture at the hit.
+      def texture(texture, target, images, noises, wrapped)
+        case texture
+        when ImageTexture
+          projected = "place = vec2(hit_point.x, hit_point.z) * #{float(texture.scale)}"
+          [
+            *(wrapped ? ["if hit_uv.z > 0.5", "  #{image_place("hit_uv", texture)}", "else", "  #{projected}", "end"] : [projected]),
+            texel(texture, images),
+            "#{target} = #{target} * vec3(texel.x * texel.x, texel.y * texel.y, texel.z * texel.z)"
+          ]
+        when Texture
+          turn = float(texture.scale * Math::PI)
+          [
+            "if sin(hit_point.x * #{turn}) * sin(hit_point.z * #{turn}) < 0.0",
+            "  #{target} = #{target} * #{vector(texture.second)}",
+            "else",
+            "  #{target} = #{target} * #{vector(texture.first)}",
+            "end"
+          ]
+        when NoiseTexture then [*turbulence(texture, noises.index(texture.noise)), "#{target} = #{target} * (0.5 + 0.5 * sin(hit_point.z * #{float(texture.scale)} + 10.0 * abs(noise)))"]
+        end
+      end
+      private_class_method :texture
+
+      # The place of a texel, counted in pixels.
+      def image_place(uv, texture)
+        "place = vec2(#{uv}.x * #{float(texture.scale * texture.image.width)}, #{uv}.y * #{float(texture.scale * texture.image.height)})"
+      end
+      private_class_method :image_place
+
+      # Reads the center of a texel, where the linear filter of the targets returns it unchanged.
+      def texel(texture, images)
+        number = images.index { |image| image.equal?(texture.image) }
+        "texel = texture(uniforms.image_#{number}, fract((floor(place) + vec2(0.5, 0.5)) / vec2(#{float(texture.image.width)}, #{float(texture.image.height)})))"
+      end
+      private_class_method :texel
+
+      # Mirrors MetalMap#pick.
+      def metal_map(material, images, wrapped)
+        [
+          wrapped ? image_place("hit_uv", material.image) : "place = vec2(0.0, 0.0)",
+          texel(material.image, images),
+          *random("", "metal_choice", 10),
+          "if texel.z * #{float(material.metallic)} > metal_choice",
+          "  hit_fuzz = min(texel.y * #{float(material.roughness)} * (texel.y * #{float(material.roughness)}), 1.0)",
+          "end"
+        ]
+      end
+      private_class_method :metal_map
+
+      def noise_tables(noise, index)
+        [
+          constant("NOISE_VECTOR_#{index}", noise.vectors.map { |value| exact(value) }),
+          *%i[x y z].map { |axis| constant("NOISE_#{axis.upcase}_#{index}", noise.public_send(axis)) }
+        ]
+      end
+      private_class_method :noise_tables
+
+      # Mirrors Perlin#turbulence, except for the absolute value.
+      def turbulence(texture, index)
+        [
+          "place_3d = hit_point * #{float(texture.scale)}",
+          "noise = 0.0",
+          "noise_weight = 1.0",
+          "octave = 0",
+          "while octave < 7",
+          "  cell = floor(place_3d)",
+          "  inner_cell = place_3d - cell",
+          "  smooth_x = inner_cell.x * inner_cell.x * (3.0 - 2.0 * inner_cell.x)",
+          "  smooth_y = inner_cell.y * inner_cell.y * (3.0 - 2.0 * inner_cell.y)",
+          "  smooth_z = inner_cell.z * inner_cell.z * (3.0 - 2.0 * inner_cell.z)",
+          "  corner = 0",
+          "  while corner < 8",
+          "    corner_x = (corner & 1) + 0.0",
+          "    corner_y = ((corner >> 1) & 1) + 0.0",
+          "    corner_z = (corner >> 2) + 0.0",
+          "    slot = NOISE_X_#{index}[(cell.x + corner_x).to_i & 255] ^ NOISE_Y_#{index}[(cell.y + corner_y).to_i & 255] ^ NOISE_Z_#{index}[(cell.z + corner_z).to_i & 255]",
+          "    share = mix(1.0 - smooth_x, smooth_x, corner_x) * mix(1.0 - smooth_y, smooth_y, corner_y) * mix(1.0 - smooth_z, smooth_z, corner_z)",
+          "    noise += noise_weight * share * dot(NOISE_VECTOR_#{index}[slot], inner_cell - vec3(corner_x, corner_y, corner_z))",
+          "    corner += 1",
+          "  end",
+          "  noise_weight = noise_weight * 0.5",
+          "  place_3d = place_3d * 2.0",
+          "  octave += 1",
+          "end"
+        ]
+      end
+      private_class_method :turbulence
 
       def sphere(object, index, surface)
         [
@@ -1327,7 +1462,7 @@ module Caustics
       # find the closest one. NODE_NEXT of a box is the node after its subtree, and that of the
       # triangle n is -1 - n. The other two values of a node are the corners of the box, or a
       # corner and the normal of the triangle.
-      def mesh(triangles, camera, properties, aims)
+      def mesh(triangles, camera, properties, images, aims)
         tree = BvhNode.new(triangles)
         triangles = tree.objects.compact
         margin = [*tree.bounds.first(6), *camera.origin.to_a].map(&:abs).max * 1e-6
@@ -1342,6 +1477,9 @@ module Caustics
         kinds = looks.uniq.each_with_index.to_h
         values = kinds.keys.map { |kind| properties.call(triangles[looks.index(kind)]) }
         smooth, painted, faint = %i[normals colors opacity].map { |name| triangles.any?(&name) }
+        wrapped = images.any? && triangles.any?(&:uvs)
+        masks = wrapped ? kinds.keys.filter_map { |_, opacity| opacity&.image }.uniq : []
+        cut = triangles.any? { |triangle| triangle.opacity&.cutoff }
         limits = triangles.map { |triangle| triangle_limits(triangle) }
         constants = [
           constant("NODE_NEXT", nodes.map(&:first)),
@@ -1352,14 +1490,32 @@ module Caustics
           constant("LOOK", looks.map { |look| kinds[look] }),
           *values.first.keys.map { |name| constant("LOOK_#{name.upcase}", values.map { |value| value[name] }) },
           *(constant("LOOK_OPACITY", kinds.keys.map { |_, opacity| float(opacity ? opacity.alpha : 2) }) if faint),
+          *(constant("LOOK_MASK", kinds.keys.map { |_, opacity| masks.index(opacity&.image) || -1 }) if masks.any?),
+          *(constant("LOOK_CUTOFF", kinds.keys.map { |_, opacity| float(opacity&.cutoff || -1) }) if cut),
+          *(constant("CORNER_UV", triangles.flat_map { |triangle| triangle.uvs ? triangle.uvs.map { |uv| exact([*uv, 1]) } : ["vec3(0.0, 0.0, 0.0)"] * 3 }) if wrapped),
           *(constant("CORNER_NORMAL", corners(triangles, :normals, [0, 0, 0])) if smooth),
           *(constant("CORNER_COLOR", corners(triangles, :colors, [1, 1, 1])) if painted)
         ]
-        [constants, mesh_search(nodes.length, values.first.keys, smooth: smooth, painted: painted, faint: faint, aims: aims)]
+        mask = [*(mask_lines(masks, images) if masks.any?), *(["if LOOK_CUTOFF[LOOK[leaf]] >= 0.0", "  solid = LOOK_CUTOFF[LOOK[leaf]] - 0.000001", "end"] if cut)]
+        [constants, mesh_search(nodes.length, values.first.keys, smooth: smooth, painted: painted, faint: faint, wrapped: wrapped, mask: mask, aims: aims)]
       end
       private_class_method :mesh
 
-      def mesh_search(count, names, smooth:, painted:, faint:, aims:)
+      # Returns the lines that read the alpha of the image of a triangle.
+      def mask_lines(masks, images)
+        [
+          "mask = LOOK_MASK[LOOK[leaf]]",
+          "mask_uv = CORNER_UV[leaf * 3] * (1.0 - across - along) + CORNER_UV[leaf * 3 + 1] * across + CORNER_UV[leaf * 3 + 2] * along",
+          "if mask_uv.z > 0.5",
+          *masks.each_with_index.flat_map do |texture, index|
+            ["  if mask == #{index}", "    #{image_place("mask_uv", texture)}", "    #{texel(texture, images)}", "    opaque = opaque * texel.w", "  end"]
+          end,
+          "end"
+        ]
+      end
+      private_class_method :mask_lines
+
+      def mesh_search(count, names, smooth:, painted:, faint:, wrapped:, mask:, aims:)
         axes = %w[x y z]
         inside = "across >= 0.0 && along >= 0.0 && across + along <= 1.0"
         blend = lambda do |name|
@@ -1388,7 +1544,8 @@ module Caustics
           "        across = dot(inner, ACROSS[leaf])",
           "        along = dot(inner, ALONG[leaf])",
           *("        solid = fract(pass + across * 781.3 + along * 1297.1 + root * 437.5)" if faint),
-          "        if #{inside}#{" && LOOK_OPACITY[LOOK[leaf]] > solid" if faint}",
+          *(["        opaque = LOOK_OPACITY[LOOK[leaf]]", "        if #{inside}", *mask.map { |line| "          #{line}" }, "        end"] if mask.any?),
+          "        if #{inside}#{" && #{mask.any? ? "opaque" : "LOOK_OPACITY[LOOK[leaf]]"} > solid" if faint}",
           "          closest = root",
           "          hit_node = node",
           "          hit_across = across",
@@ -1418,6 +1575,7 @@ module Caustics
           "  hit_normal = NODE_SECOND[hit_node]",
           *names.map { |name| "  #{name} = LOOK_#{name.upcase}[look]" },
           *("  hit_color = hit_color * (#{blend.call("CORNER_COLOR")})" if painted),
+          *("  hit_uv = #{blend.call("CORNER_UV")}" if wrapped),
           *(["  hit_face = hit_normal", "  shade = #{blend.call("CORNER_NORMAL")}", "  if dot(shade, shade) > 0.000000000001", "    hit_normal = normalize(shade)", "  end"] if smooth),
           "end"
         ]
@@ -1529,11 +1687,10 @@ module Caustics
       # Mirrors the clamp of Renderer.trace.
       def clamped_light(clamp)
         [
-          "      found = throughput * hit_color",
-          "      if diffuse_surfaces > 1 || (diffuse_surfaces == 1 && scatter_density < 0.0)",
-          "        #{limit("found", clamp)}",
-          "      end",
-          "      radiance += found"
+          "if diffuse_surfaces > 1 || (diffuse_surfaces == 1 && scatter_density < 0.0)",
+          "  #{limit("found", clamp)}",
+          "end",
+          "radiance += found"
         ]
       end
       private_class_method :clamped_light
@@ -1562,12 +1719,20 @@ module Caustics
       end
       private_class_method :random
 
-      def light?(material) = material.kind == :light || material.emission.dot(material.emission).positive?
+      # Tells what ends a path from what only glows where a texture says so.
+      def light?(material) = material.emission.is_a?(Vec3) && (material.kind == :light || material.emission.dot(material.emission).positive?)
       private_class_method :light?
 
       # Mirrors Material#scatter.
       def scatter_direction(metal, glass, lamp_light)
-        diffuse = ["ray_direction = normalize(hit_normal + scatter)", *lamp_light]
+        diffuse = [
+          "ray_direction = hit_normal + scatter",
+          "if dot(ray_direction, ray_direction) < 0.0000000001",
+          "  ray_direction = hit_normal",
+          "end",
+          "ray_direction = normalize(ray_direction)",
+          *lamp_light
+        ]
         return diffuse.map { |line| "      #{line}" } unless metal || glass
 
         branches = []
@@ -1618,6 +1783,8 @@ module Caustics
       def vector(value) = "vec3(#{value.to_a.map { |component| float(component) }.join(', ')})"
       private_class_method :vector
 
+      def image_uniforms(images) = images.each_with_index.to_h { |image, index| [:"image_#{index}", image] }
+
       # Keeps the digits of very small and very large numbers.
       def exact(value) = "vec3(#{value.to_a.map { |component| format("%.8e", component).to_f }.join(', ')})"
       private_class_method :exact
@@ -1639,19 +1806,27 @@ module Caustics
         end
 
         builder = RLSL::ShaderBuilder.new(:caustics_scene)
-        builder.uniforms { int :spp; int :max_depth; int :seed }
-        constants, fragment = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+        constants, fragment, images = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+        if (images.any? || fragment.include?("NOISE_")) && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+          raise UnsupportedError, "the :rlsl_c engine requires RLSL 1.1.0 or newer for image and noise textures"
+        end
+
+        images = ShaderCodegen.image_uniforms(images)
+        builder.uniforms { int :spp; int :max_depth; int :seed; images.each_key { |name| sampler2D name } }
         builder.helpers_source(constants.join("\n")) if constants.any?
         builder.fragment_source(fragment)
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
-        shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS)
+        shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **images)
         rgba = bgra.bytes.each_slice(4).flat_map { |blue, green, red, alpha| [red, green, blue, alpha] }.pack("C*")
         Tessel::Image.from_rgba(width, height, rgba)
       end
     end
 
     module Metal
+      # The slots that Metaco has for textures.
+      MAX_IMAGES = 16
+
       module_function
 
       def render(scene, width:, height:, spp:, max_depth:, seed:, clamp: nil)
@@ -1660,21 +1835,24 @@ module Caustics
           require "rlsl"
           raise UnsupportedError, "the :metal engine requires Metaco 0.3.0 or newer" unless Metaco.respond_to?(:read_pixels)
 
-          constants, fragment = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
-          if constants.any? && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
-            raise UnsupportedError, "the :metal engine requires RLSL 1.1.0 or newer for meshes"
+          constants, fragment, images = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+          if [constants, images].any?(&:any?) && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+            raise UnsupportedError, "the :metal engine requires RLSL 1.1.0 or newer for meshes and textures"
           end
+          raise UnsupportedError, "the :metal engine supports at most #{MAX_IMAGES} images, but the scene has #{images.length}" if images.length > MAX_IMAGES
 
           Metaco.init
           handle = Metaco.window_create(width, height, "Caustics")
           raise UnsupportedError, "Metal is not available" unless Metaco.metal_compute_available?(handle)
 
           builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
-          builder.uniforms { int :spp; int :max_depth; int :seed }
+          images = ShaderCodegen.image_uniforms(images)
+          builder.uniforms { int :spp; int :max_depth; int :seed; images.each_key { |name| sampler2D name } }
           builder.helpers_source(constants.join("\n")) if constants.any?
           builder.fragment_source(fragment)
           shader = builder.build_metal_shader
-          shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS })
+          textures = images.transform_values { |image| Metaco.texture_create(handle, image.width, image.height, image.bytes) }
+          shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS }, textures: textures)
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))
         rescue LoadError => error
           raise UnsupportedError, "Metaco and RLSL are required for the :metal engine: #{error.message}"

@@ -7,7 +7,9 @@
 - Render the vertex colors, emission textures, metal textures, and transparency of models, which were ignored. Models that have them will look different. Add `material:` to `Scene#model` to replace them. The glass of glTF files needs a Riggle version after 0.2.0.
 - Add `colors:` and `opacity:` to `Scene#mesh`, and `tint:` to `dielectric`.
 - Accept textures in `diffuse_light`, for a screen or a sign.
-- Render meshes of any size in the `:rlsl_c` and `:metal` engines, with smooth normals, vertex colors, and opacity. They raised an error above 500 triangles or with `normals:`. A mesh of 480 triangles renders about six times faster, and the first time, which compiles the shader, more than ten times faster. Textures still raise `Caustics::UnsupportedError`, now also those for emission and metal, which were ignored.
+- Render meshes of any size in the `:rlsl_c` and `:metal` engines, with smooth normals, vertex colors, and opacity. They raised an error above 500 triangles or with `normals:`. A mesh of 480 triangles renders about six times faster, and the first time, which compiles the shader, more than ten times faster.
+- Render every texture in the `:rlsl_c` and `:metal` engines: images, checkers, and noise for colors, lamps, metal, and opacity, so also models with textures. They raised `Caustics::UnsupportedError`. Images and noise need RLSL 1.1.0 or newer, and `:metal` reads up to 16 images. `scenes/weekend.rb` with 256 samples takes a fifth of the time of the Ruby engine with 16.
+- Fix wrong pixels of the `:metal` engine on surfaces that face along the Z axis.
 
 ## [0.3.0] - 2026-12-24
 
