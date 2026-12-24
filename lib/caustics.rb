@@ -840,6 +840,8 @@ module Caustics
     def self.surrounds?(shape, point) = shape.is_a?(Sphere) && (point - shape.center).length <= shape.radius
     private_class_method :surrounds?
 
+    attr_reader :shapes, :limits, :power
+
     def initialize(shapes)
       @power = 0.0
       @limits = shapes.map { |shape| @power += shape.lamp_area * shape.material.emission.length }
@@ -1040,6 +1042,7 @@ module Caustics
           raise UnsupportedError, "RLSL codegen supports spheres, planes, and flat triangles and quads with constant-color materials only"
         end
         lights, surfaces = objects.partition { |object| light?(object.material) }
+        lamps = Lamps.of(scene) if surfaces.any? { |object| object.material.kind == :lambertian }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
 
         lines = [
@@ -1056,6 +1059,7 @@ module Caustics
           *lens(camera),
           "  ray_direction = #{vector(camera.lower_left)} + #{vector(camera.horizontal)} * sample_u + #{vector(camera.vertical)} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
+          *(["  scatter_density = -1.0", "  aiming = false", "  lamp_limit = 0.0", "  lamp_light = vec3(0.0, 0.0, 0.0)", "  scattered = vec3(0.0, 0.0, 0.0)"] if lamps),
           "  while depth < uniforms.max_depth",
           "    closest = 1000000000.0",
           "    hit = false",
@@ -1063,7 +1067,9 @@ module Caustics
           "    hit_normal = vec3(0.0, 1.0, 0.0)",
           "    hit_color = vec3(0.0, 0.0, 0.0)"
         ]
+        lines.concat(["    if aiming", "      closest = lamp_limit", "    end"]) if lamps
         lines << "    hit_light = false" if lights.any?
+        lines << "    hit_spread = 0.0" if lamps
         lines << "    hit_fuzz = -1.0" if metal
         lines << "    hit_index = 0.0" if glass
         objects.each_with_index do |object, index|
@@ -1071,6 +1077,7 @@ module Caustics
           surface = [
             "hit_color = #{vector(surface_color(material))}",
             *("hit_light = #{light?(material)}" if lights.any?),
+            *("hit_spread = #{spread(lamps, object)}" if lamps),
             *("hit_fuzz = #{float(material.kind == :metal ? material.fuzz : -1)}" if metal),
             *("hit_index = #{float(material.kind == :dielectric ? material.index : 0)}" if glass)
           ]
@@ -1078,7 +1085,9 @@ module Caustics
         end
         if lights.any?
           lines.concat([
-            "    if hit_light",
+            *(lamp_reached if lamps),
+            "    #{"els" if lamps}if hit_light",
+            *(lamp_share if lamps),
             "      radiance += throughput * hit_color",
             "      depth = uniforms.max_depth"
           ])
@@ -1097,7 +1106,8 @@ module Caustics
           "      scatter_radius = sqrt(max(1.0 - scatter_z * scatter_z, 0.0))",
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           "      ray_origin = hit_point",
-          *scatter_direction(metal, glass),
+          *("      scatter_density = -1.0" if lamps),
+          *scatter_direction(metal, glass, lamps ? lamp_light(lamps) : []),
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
@@ -1180,6 +1190,95 @@ module Caustics
       end
       private_class_method :triangle_plane
 
+      # Mirrors Lamps#light. The density that a lamp point is chosen with is
+      # distance * distance / (cosine * spread). The next turn of the loop follows the ray
+      # to the lamp, so that the shader tests the objects in one place only.
+      def lamp_light(lamps)
+        chosen = lamps.shapes.each_with_index.flat_map do |shape, index|
+          body = [
+            *lamp_point(shape),
+            "lamp_color = #{vector(shape.material.emission)}",
+            "lamp_spread = #{spread(lamps, shape)}"
+          ]
+          index.zero? ? body : ["if lamp_choice >= #{float(lamps.limits[index - 1] / lamps.power)}", *body.map { |line| "  #{line}" }, "end"]
+        end
+        [
+          "scatter_density = max(dot(hit_normal, ray_direction), 0.0) * #{float(1 / Math::PI)}",
+          "if depth + 1 < uniforms.max_depth",
+          *random("  ", "lamp_first", 6),
+          *random("  ", "lamp_second", 7),
+          *random("  ", "lamp_choice", 8),
+          *chosen.map { |line| "  #{line}" },
+          "  lamp_path = lamp_point - hit_point",
+          "  lamp_distance = length(lamp_path)",
+          "  lamp_direction = lamp_path / max(lamp_distance, 0.000001)",
+          "  lamp_density = max(dot(hit_normal, lamp_direction), 0.0) * #{float(1 / Math::PI)}",
+          "  if lamp_density > 0.0 && lamp_distance > 0.002",
+          "    lamp_weight = lamp_density * abs(dot(lamp_normal, lamp_direction)) * lamp_spread",
+          "    lamp_light = throughput * hit_color * lamp_color * (lamp_weight / (lamp_weight + lamp_distance * lamp_distance))",
+          "    lamp_limit = lamp_distance - 0.001",
+          "    aiming = true",
+          "    scattered = ray_direction",
+          "    ray_direction = lamp_direction",
+          "  end",
+          "end"
+        ]
+      end
+      private_class_method :lamp_light
+
+      # Mirrors the lamp_point method of the shape.
+      def lamp_point(shape)
+        if shape.is_a?(Sphere)
+          return [
+            "lamp_z = 1.0 - 2.0 * lamp_first",
+            "lamp_angle = lamp_second * #{float(2 * Math::PI)}",
+            "lamp_radius = sqrt(max(1.0 - lamp_z * lamp_z, 0.0))",
+            "lamp_normal = vec3(cos(lamp_angle) * lamp_radius, sin(lamp_angle) * lamp_radius, lamp_z)",
+            "if dot(lamp_normal, hit_point - #{vector(shape.center)}) < 0.0",
+            "  lamp_normal = lamp_normal * -1.0",
+            "end",
+            "lamp_point = #{vector(shape.center)} + lamp_normal * #{float(shape.radius)}"
+          ]
+        end
+
+        [
+          "lamp_across = sqrt(lamp_first)",
+          "lamp_normal = #{vector(shape.normal)}",
+          "lamp_point = #{vector(shape.a)} + (#{vector(shape.b - shape.a)} + #{vector(shape.c - shape.b)} * lamp_second) * lamp_across"
+        ]
+      end
+      private_class_method :lamp_point
+
+      def lamp_reached
+        [
+          "    if aiming",
+          "      if !hit",
+          "        radiance += lamp_light",
+          "      end",
+          "      aiming = false",
+          "      ray_direction = scattered",
+          "      depth -= 1"
+        ]
+      end
+      private_class_method :lamp_reached
+
+      # Mirrors Lamps#share.
+      def lamp_share
+        [
+          "      if scatter_density >= 0.0 && hit_spread > 0.0",
+          "        hit_weight = scatter_density * abs(dot(hit_normal, ray_direction)) * hit_spread",
+          "        throughput = throughput * (hit_weight / (hit_weight + closest * closest))",
+          "      end"
+        ]
+      end
+      private_class_method :lamp_share
+
+      # The area over which all lamps together would shine as bright as this one.
+      def spread(lamps, object)
+        lamps.shapes.include?(object) ? format("%.9e", lamps.power / object.material.emission.length) : "0.0"
+      end
+      private_class_method :spread
+
       # Hashes the pixel, sample, bounce, and purpose of a random number without
       # trigonometry, whose correlated values draw lines across the image.
       def random(indent, name, purpose)
@@ -1204,9 +1303,9 @@ module Caustics
       private_class_method :surface_color
 
       # Mirrors Material#scatter.
-      def scatter_direction(metal, glass)
-        diffuse = "ray_direction = normalize(hit_normal + scatter)"
-        return ["      #{diffuse}"] unless metal || glass
+      def scatter_direction(metal, glass, lamp_light)
+        diffuse = ["ray_direction = normalize(hit_normal + scatter)", *lamp_light]
+        return diffuse.map { |line| "      #{line}" } unless metal || glass
 
         branches = []
         if metal
@@ -1236,7 +1335,7 @@ module Caustics
         lines = branches.each_with_index.flat_map do |(condition, body), index|
           ["#{index.zero? ? "if" : "elsif"} #{condition}", *body.map { |line| "  #{line}" }]
         end
-        [*lines, "else", "  #{diffuse}", "end"].map { |line| "      #{line}" }
+        [*lines, "else", *diffuse.map { |line| "  #{line}" }, "end"].map { |line| "      #{line}" }
       end
       private_class_method :scatter_direction
 

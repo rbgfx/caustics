@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Aim at lamps in the `:rlsl_c` and `:metal` engines too. `scenes/cornell.rb` with 64 samples now has the noise that it had with 1024, in a tenth of the time. The brightness is the same, but the noise pattern of scenes with lamps changes.
+
 ## [0.3.0] - 2026-12-24
 
 Images differ from 0.2.1 because of fixes to glass, texture colors, and proportions, and because of a new noise pattern. Render stored reference images again after you upgrade.

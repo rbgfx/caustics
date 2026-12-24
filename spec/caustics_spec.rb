@@ -456,36 +456,52 @@ RSpec.describe Caustics do
 
   describe "lamps" do
     # Looks at the point of a floor below a lamp and returns its brightness.
-    def floor_light(spp:, max_depth: 2, material: nil, &block)
+    def floor_light(spp:, max_depth: 2, material: nil, engine: :ruby, &block)
       scene = Caustics::Scene.build do
         background sky: false
         camera from: [3, 3, 0], to: [0, 0, 0], fov: 0.1
         plane point: [0, 0, 0], normal: [0, 1, 0], material: material || lambertian([0.5, 0.5, 0.5])
         instance_eval(&block)
       end
-      Caustics.render(scene, width: 1, height: 1, spp: spp, max_depth: max_depth)[0, 0].first.fdiv(255)**2
+      Caustics.render(scene, width: 1, height: 1, spp: spp, max_depth: max_depth, engine: engine)[0, 0].first.fdiv(255)**2
     end
 
-    it "lights diffuse surfaces from small lamps with few samples" do
-      ball = floor_light(spp: 64) { sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([800, 800, 800]) }
-      expect(ball).to be_within(0.01).of(0.5 * 800 * (0.05 / 2)**2)
+    # Paths that meet the lamps by chance need many more samples.
+    { ruby: 64, rlsl_c: 4096 }.each do |engine, spp|
+      it "lights diffuse surfaces from small lamps with few samples of the #{engine} engine" do
+        ball = floor_light(spp: spp, engine: engine) { sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([800, 800, 800]) }
+        expect(ball).to be_within(0.01).of(0.5 * 800 * (0.05 / 2)**2)
 
-      sheet = floor_light(spp: 64) { quad a: [-0.05, 2, -0.05], b: [0.05, 2, -0.05], c: [0.05, 2, 0.05], d: [-0.05, 2, 0.05], material: diffuse_light([400, 400, 400]) }
-      expect(sheet).to be_within(0.01).of(0.5 * 400 * 0.01 / 4 / Math::PI)
+        sheet = floor_light(spp: spp, engine: engine) { quad a: [-0.05, 2, -0.05], b: [0.05, 2, -0.05], c: [0.05, 2, 0.05], d: [-0.05, 2, 0.05], material: diffuse_light([400, 400, 400]) }
+        expect(sheet).to be_within(0.01).of(0.5 * 400 * 0.01 / 4 / Math::PI)
 
-      both = floor_light(spp: 512) do
-        sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([400, 400, 400])
-        sphere center: [0, 2, 0.5], radius: 0.05, material: diffuse_light([10, 10, 10])
-        sphere center: [0, 1.5, 3], radius: 0.05, material: lambertian([0, 0, 0])
+        both = floor_light(spp: spp * 8, engine: engine) do
+          sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([400, 400, 400])
+          sphere center: [0, 2, 0.5], radius: 0.05, material: diffuse_light([10, 10, 10])
+          sphere center: [0, 1.5, 3], radius: 0.05, material: lambertian([0, 0, 0])
+        end
+        expect(both).to be_within(0.01).of(0.5 * (400 * (0.05 / 2)**2 + 10 * 0.05**2 / 4.25 * 4 / 4.25))
       end
-      expect(both).to be_within(0.01).of(0.5 * (400 * (0.05 / 2)**2 + 10 * 0.05**2 / 4.25 * 4 / 4.25))
+    end
+
+    it "counts the light of large lamps once in the shader engines" do
+      near = floor_light(spp: 4096, engine: :rlsl_c) { sphere center: [0, 1, 0], radius: 0.6, material: diffuse_light([2, 2, 2]) }
+      expect(near).to be_within(0.01).of(0.5 * 2 * 0.6**2)
+
+      dome = floor_light(spp: 4096, engine: :rlsl_c) do
+        sphere center: [0, 0, 0], radius: 20, material: diffuse_light([0.4, 0.4, 0.4])
+        sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([400, 400, 400])
+      end
+      expect(dome).to be_within(0.01).of(0.5 * (0.4 + 400 * (0.05 / 2)**2))
     end
 
     it "keeps shadows and the limit of bounces" do
       lamp = ->(scene) { scene.sphere center: [0, 2, 0], radius: 0.05, material: scene.diffuse_light([800, 800, 800]) }
 
-      expect(floor_light(spp: 16) { lamp.call(self) }).to be > 0.1
-      expect(floor_light(spp: 16, max_depth: 1) { lamp.call(self) }).to eq(0)
+      %i[ruby rlsl_c].each do |engine|
+        expect(floor_light(spp: 16, engine: engine) { lamp.call(self) }).to be > 0.1
+        expect(floor_light(spp: 16, max_depth: 1, engine: engine) { lamp.call(self) }).to eq(0)
+      end
       [->(scene) { scene.sphere center: [0, 1, 0], radius: 0.2, material: scene.lambertian },
        ->(scene) { scene.plane point: [0, 1.5, 0], normal: [0, 1, 0], material: scene.lambertian([0, 0, 0]) }].each do |cover|
         from_below = Caustics::Scene.build { background sky: false }
@@ -493,7 +509,9 @@ RSpec.describe Caustics do
         cover.call(from_below)
         from_below.quad(a: [-1, 0, -1], b: [1, 0, -1], c: [1, 0, 1], d: [-1, 0, 1], material: from_below.lambertian)
         from_below.camera(from: [0.5, 0.5, 0], to: [0, 0, 0], fov: 0.1)
-        expect(Caustics.render(from_below, width: 1, height: 1, spp: 16, max_depth: 2)[0, 0]).to eq([0, 0, 0, 255])
+        %i[ruby rlsl_c].each do |engine|
+          expect(Caustics.render(from_below, width: 1, height: 1, spp: 16, max_depth: 2, engine: engine)[0, 0]).to eq([0, 0, 0, 255])
+        end
       end
     end
 
