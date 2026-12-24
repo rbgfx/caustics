@@ -565,7 +565,10 @@ module Caustics
       return @camera if options.empty?
       @camera = Camera.new(**options)
     end
-    def background(sky: true) = (@sky = sky)
+    # Accepts true, false, or a panorama as a path, an image, or an image texture.
+    def background(sky: true)
+      @sky = sky.is_a?(String) || sky.respond_to?(:to_path) || sky.is_a?(Tessel::Image) ? image_texture(sky) : sky
+    end
     def objects=(objects)
       @objects = objects
       @bvh = nil
@@ -774,6 +777,14 @@ module Caustics
 
     def value(point) = pixel(point.x * @scale, point.z * @scale)
     def value_at(u, v) = pixel(u * @scale * @image.width, v * @scale * @image.height)
+
+    # Returns the color of a panorama in a direction. The center of the image lies along the
+    # negative Z axis, and the first row is above.
+    def toward(direction)
+      turn = 0.5 + Math.atan2(direction.x, -direction.z) / (2 * Math::PI)
+      height = Math.acos(direction.y.clamp(-1.0, 1.0)) / Math::PI
+      pixel(turn * @image.width, [height * @image.height, @image.height - 1].min)
+    end
 
     # Returns the red, green, blue, and alpha bytes as they are in the image.
     def bytes_at(u, v) = bytes(u * @scale * @image.width, v * @scale * @image.height)
@@ -1087,6 +1098,8 @@ module Caustics
 
     def background(ray, scene)
       return Vec3.new(0.0, 0.0, 0.0) unless scene.sky
+      return scene.sky.toward(ray.direction.normalize) if scene.sky.is_a?(ImageTexture)
+
       t = 0.5 * (ray.direction.normalize.y + 1)
       Vec3.new(1, 1, 1) * (1 - t) + Vec3.new(0.5, 0.7, 1.0) * t
     end
@@ -1204,7 +1217,8 @@ module Caustics
         lamps = Lamps.of(scene) if surfaces.any? { |object| object.material.kind == :lambertian }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
         metal ||= paints.any?(MetalMap)
-        images = [*paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
+        sky = scene.sky if scene.sky.is_a?(ImageTexture)
+        images = [*sky, *paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
                   *triangles.map { |triangle| triangle.opacity&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
         properties = lambda do |object|
           material = object.material
@@ -1291,8 +1305,7 @@ module Caustics
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
-          scene.sky ? "      background_t = 0.5 * (unit_direction.y + 1.0)" : "      background_t = 0.0",
-          scene.sky ? "      radiance += throughput * (vec3(1.0, 1.0, 1.0) * (1.0 - background_t) + vec3(0.5, 0.7, 1.0) * background_t)" : "      radiance += throughput * vec3(0.0, 0.0, 0.0)",
+          *background(scene.sky, images).map { |line| "      #{line}" },
           "      depth = uniforms.max_depth",
           "    end",
           "    depth += 1",
@@ -1304,6 +1317,24 @@ module Caustics
         ])
         [constants, lines.join("\n"), images]
       end
+
+      # Mirrors Renderer.background.
+      def background(sky, images)
+        return ["background_t = 0.0", "radiance += throughput * vec3(0.0, 0.0, 0.0)"] unless sky
+        unless sky.is_a?(ImageTexture)
+          return ["background_t = 0.5 * (unit_direction.y + 1.0)", "radiance += throughput * (vec3(1.0, 1.0, 1.0) * (1.0 - background_t) + vec3(0.5, 0.7, 1.0) * background_t)"]
+        end
+
+        width, height = sky.image.width, sky.image.height
+        [
+          "turn = 0.5 + atan2(unit_direction.x, unit_direction.z * -1.0) * #{float(0.5 / Math::PI)}",
+          "descent = acos(clamp(unit_direction.y, -1.0, 1.0)) * #{float(height / Math::PI)}",
+          "place = vec2(turn * #{float(width)}, min(descent, #{float(height - 1)}))",
+          texel(sky, images),
+          "radiance += throughput * #{vector(sky.tint)} * vec3(texel.x * texel.x, texel.y * texel.y, texel.z * texel.z)"
+        ]
+      end
+      private_class_method :background
 
       def check(object)
         raise UnsupportedError, "shader engines cannot draw #{object.class}" unless [Sphere, Plane, Triangle].any? { |type| object.is_a?(type) }

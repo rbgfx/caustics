@@ -20,6 +20,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
 - OBJ and glTF models with their materials, through optional Riggle.
 - Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
+- A panorama as background and light.
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - A denoiser for images with few samples.
 - Process-parallel rendering where <code>fork</code> is available.
@@ -97,7 +98,8 @@ fix them instead.
 
 Add an OBJ or glTF model with `model`. It places every mesh of the file with its
 colors, textures, metals, and lamps. This needs the optional
-[Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer:
+[Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer. Versions after
+0.2.0 also read STL and PLY files:
 
 ~~~ruby
 SCENE = Caustics::Scene.build do
@@ -184,6 +186,19 @@ SCENE = Caustics::Scene.build do
   plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.7, 0.7, 0.7])
   sphere center: [0, 0.5, 0], radius: 0.5, material: metal([0.9, 0.7, 0.4], fuzz: 0.1)
   quad a: [-1, 3, -1], b: [1, 3, -1], c: [1, 3, 1], d: [-1, 3, 1], material: diffuse_light([6, 6, 5])
+end
+~~~
+
+Pass a panorama as `sky:` to show it behind the scene, in mirrors, and in glass, and to
+light the scene with it. It is an image of all directions, twice as wide as high, whose
+center lies along the negative Z axis. Use one that is at least 4,000 pixels wide if the
+camera sees it. A `tint:` above 1 makes it brighter:
+
+~~~ruby
+SCENE = Caustics::Scene.build do
+  camera from: [0, 1, 5], to: [0, 0.5, 0], fov: 40
+  background sky: image_texture("meadow.png", tint: [1.5, 1.5, 1.5])
+  sphere center: [0, 0.5, 0], radius: 0.5, material: metal([0.9, 0.9, 0.9])
 end
 ~~~
 

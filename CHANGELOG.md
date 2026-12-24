@@ -10,6 +10,7 @@
 - Render meshes of any size in the `:rlsl_c` and `:metal` engines, with smooth normals, vertex colors, and opacity. They raised an error above 500 triangles or with `normals:`. A mesh of 480 triangles renders about six times faster, and the first time, which compiles the shader, more than ten times faster.
 - Render every texture in the `:rlsl_c` and `:metal` engines: images, checkers, and noise for colors, lamps, metal, and opacity, so also models with textures. They raised `Caustics::UnsupportedError`. Images and noise need RLSL 1.1.0 or newer, and `:metal` reads up to 16 images. `scenes/weekend.rb` with 256 samples takes a fifth of the time of the Ruby engine with 16.
 - Add `denoise: true` to `Caustics.render` and `--denoise` to `caustics render`, which smooth the noise of few samples and keep edges and textures. The error is as small as that of 2 to 13 times the samples that take the same time.
+- Accept a panorama in `background sky:`, as a path or an `image_texture`. It shows behind the scene and in reflections, and lights the scene.
 - Fix wrong pixels of the `:metal` engine on surfaces that face along the Z axis.
 
 ## [0.3.0] - 2026-12-24

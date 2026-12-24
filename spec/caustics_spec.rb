@@ -794,7 +794,13 @@ RSpec.describe Caustics do
     end
     scenes = [ball, blurred, lit, mirrors, glass, flat, waves]
     require "rlsl"
-    scenes.push(patterns, images) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+    outside = Caustics::Scene.build do
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 60)
+      background(sky: Tessel::Image.from_rgba(4, 2, [[90, 20, 20, 255], [20, 160, 20, 255], [20, 20, 220, 255], [200, 200, 20, 255]].rotate(1).cycle(2).to_a.flatten.pack("C*")))
+      sphere(center: [-1.2, 1.2, 0], radius: 1, material: metal([0.9, 0.9, 0.9]))
+      sphere(center: [1.2, -1.2, 0], radius: 1, material: lambertian([0.9, 0.9, 0.9]))
+    end
+    scenes.push(patterns, images, outside) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
     scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|
@@ -831,6 +837,37 @@ RSpec.describe Caustics do
       mesh positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian
     end
     expect { Caustics.render(scene, width: 1, height: 1, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /RLSL 1\.1\.0/)
+  end
+
+  describe "a panorama as the sky" do
+    # The columns look to the back, the left, the front, and the right. The rows are above and below.
+    panorama = Tessel::Image.new(4, 2)
+    8.times { |index| panorama[index % 4, index / 4] = [index * 30 + 20, 200 - index * 20, 90, 255] }
+
+    def look(sky, to, engine: :ruby)
+      scene = Caustics::Scene.build do
+        camera from: [0, 0, 0], to: to, up: [0.1, 0.2, 1], fov: 0.1
+        background sky: sky
+      end
+      Caustics.render(scene, width: 1, height: 1, engine: engine)[0, 0]
+    end
+
+    it "shows each part in its direction" do
+      { [-0.1, 1, 1] => [0, 0], [-1, 1, 0.1] => [0, 0], [-1, 1, -0.1] => [1, 0], [0.1, 1, -1] => [2, 0], [1, 1, 0.1] => [3, 0],
+        [0.1, -1, -1] => [2, 1], [0.01, -1, -0.01] => [2, 1] }.each do |to, place|
+        expect(look(panorama, to)).to eq(panorama[*place])
+      end
+    end
+
+    it "reads a file and applies the tint" do
+      Dir.mktmpdir do |directory|
+        panorama.write(File.join(directory, "sky.png"))
+        expect(look(File.join(directory, "sky.png"), [0.1, 1, -1])).to eq(panorama[2, 0])
+      end
+      red, green, blue, = look(Caustics::ImageTexture.new(image: panorama, tint: Caustics::Vec3.new(0.25, 1, 0)), [0.1, 1, -1])
+
+      expect([red, green, blue]).to eq([panorama[2, 0][0] / 2, panorama[2, 0][1], 0])
+    end
   end
 
   it "asks for a newer RLSL when it cannot read images or draw noise" do
