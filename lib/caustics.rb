@@ -115,7 +115,7 @@ module Caustics
 
   # Nodes are stored depth first. A ray that misses a box skips to the node after its subtree.
   class BvhNode
-    attr_reader :box
+    attr_reader :box, :bounds, :objects, :skips
 
     def initialize(objects)
       raise ArgumentError, "BVH needs at least one object" if objects.empty?
@@ -303,7 +303,7 @@ module Caustics
   end
 
   class Triangle
-    attr_reader :a, :b, :c, :material, :normal, :colors, :opacity
+    attr_reader :a, :b, :c, :material, :normal, :normals, :colors, :opacity
 
     def initialize(a:, b:, c:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
       @a, @b, @c, @material = a, b, c, material
@@ -312,8 +312,6 @@ module Caustics
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
       @normal = (b - a).cross(c - a).normalize
     end
-
-    def smooth? = !@normals.nil?
 
     def self.collinear?(a, b, c)
       first, second = b - a, c - a
@@ -473,6 +471,8 @@ module Caustics
 
   # Lets a part of the rays pass through a triangle: at random, or where alpha is below a cutoff.
   class Opacity
+    attr_reader :alpha, :image
+
     def initialize(alpha, image: nil, cutoff: nil)
       @alpha, @image, @cutoff = Float(alpha), image, cutoff
       raise ArgumentError, "opacity must be between 0 and 1" unless @alpha.between?(0, 1)
@@ -709,11 +709,12 @@ module Caustics
     # OBJ materials have no alpha mode. Some of their exporters write 0 for solid materials.
     def model_opacity(source, image)
       mode, alpha = optional(source, :alpha_mode), (source.base_color_factor[3] || 1).clamp(0, 1)
-      case mode
-      when "MASK" then Opacity.new(alpha, image: image && ImageTexture.new(image: image), cutoff: optional(source, :alpha_cutoff) || 0.5)
-      when "BLEND" then Opacity.new(alpha, image: image && ImageTexture.new(image: image))
-      when nil then Opacity.new(alpha) if alpha.positive? && alpha < 1
-      end
+      cutoff = optional(source, :alpha_cutoff) || 0.5 if mode == "MASK"
+      return if mode == "OPAQUE" || (mode.nil? && alpha.zero?)
+      return Opacity.new(alpha, image: ImageTexture.new(image: image), cutoff: cutoff) if image && mode
+
+      alpha = alpha < cutoff ? 0 : 1 if cutoff
+      Opacity.new(alpha) if alpha < 1
     end
 
     def optional(source, name) = source.respond_to?(name) ? source.public_send(name) : nil
@@ -1137,18 +1138,46 @@ module Caustics
     module ShaderCodegen
       # Shaders add the seed to the sample number as a 32-bit float.
       SEEDS = 65_536
+      # Up to this number, testing every triangle is faster than searching for the closest one.
+      FEW_TRIANGLES = 32
+      private_constant :FEW_TRIANGLES
 
       module_function
 
-      def generate(scene, max_objects: 500, camera: scene.camera, clamp: nil)
+      # Returns one fragment that includes its constants.
+      def generate(scene, **options)
+        constants, fragment = sources(scene, **options)
+        header, body = fragment.split("\n", 2)
+        [header, *constants, body].join("\n")
+      end
+
+      # Returns the lines of the constants and the fragment that reads them. A target copies
+      # constants inside of a fragment for every pixel.
+      def sources(scene, max_objects: 500, camera: scene.camera, clamp: nil)
         objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
-        raise ArgumentError, "shader engine supports at most #{max_objects} objects" if objects.length > max_objects
-        unless objects.all? { |object| shape?(object) && plain?(object.material) }
-          raise UnsupportedError, "RLSL codegen supports spheres, planes, and flat triangles and quads with constant-color materials only"
+        objects.each { |object| check(object) }
+        triangles, shapes = objects.partition { |object| object.is_a?(Triangle) }
+        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity }
+          triangles, shapes = [], objects
+        end
+        if shapes.length + triangles.count { |triangle| light?(triangle.material) } > max_objects
+          raise ArgumentError, "shader engine supports at most #{max_objects} spheres, planes, and triangles that emit light"
         end
         lights, surfaces = objects.partition { |object| light?(object.material) }
         lamps = Lamps.of(scene) if surfaces.any? { |object| object.material.kind == :lambertian }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
+        properties = lambda do |object|
+          material = object.material
+          {
+            "hit_color" => vector(light?(material) ? material.emission : material.color),
+            **(lights.any? ? { "hit_light" => light?(material) } : {}),
+            **(lamps ? { "hit_spread" => spread(lamps, object) } : {}),
+            **(metal ? { "hit_fuzz" => float(material.kind == :metal ? material.fuzz : -1) } : {}),
+            **(glass ? { "hit_index" => float(material.kind == :dielectric ? material.index : 0) } : {})
+          }
+        end
+        constants, search = triangles.any? ? mesh(triangles, camera, properties, !lamps.nil?) : [[], []]
+        smooth = triangles.any?(&:normals)
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -1178,17 +1207,12 @@ module Caustics
         lines << "    hit_spread = 0.0" if lamps
         lines << "    hit_fuzz = -1.0" if metal
         lines << "    hit_index = 0.0" if glass
-        objects.each_with_index do |object, index|
-          material = object.material
-          surface = [
-            "hit_color = #{vector(surface_color(material))}",
-            *("hit_light = #{light?(material)}" if lights.any?),
-            *("hit_spread = #{spread(lamps, object)}" if lamps),
-            *("hit_fuzz = #{float(material.kind == :metal ? material.fuzz : -1)}" if metal),
-            *("hit_index = #{float(material.kind == :dielectric ? material.index : 0)}" if glass)
-          ]
+        shapes.each_with_index do |object, index|
+          surface = properties.call(object).map { |name, value| "#{name} = #{value}" }
           lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
         end
+        lines << "    hit_face = hit_normal" if smooth
+        lines.concat(search.map { |line| "    #{line}" })
         if lights.any?
           lines.concat([
             *(lamp_reached if lamps),
@@ -1201,10 +1225,13 @@ module Caustics
         lines.concat([
           lights.any? ? "    elsif hit" : "    if hit",
           *("      refraction_ratio = 1.0 / max(hit_index, 0.000001)" if glass),
+          *("      hit_shade = hit_normal" if smooth),
+          *("      hit_normal = hit_face" if smooth),
           "      if dot(ray_direction, hit_normal) > 0.0",
           "        hit_normal = hit_normal * -1.0",
           *("        refraction_ratio = hit_index" if glass),
           "      end",
+          *(["      if dot(hit_shade, hit_normal) < 0.0", "        hit_shade = hit_shade * -1.0", "      end", "      hit_normal = hit_shade"] if smooth),
           *random("      ", "scatter_z", 2),
           *random("      ", "scatter_turn", 3),
           "      scatter_z = scatter_z * 2.0 - 1.0",
@@ -1228,13 +1255,16 @@ module Caustics
           "average = radiance / (uniforms.spp + 0.0)",
           "vec3(sqrt(average.x), sqrt(average.y), sqrt(average.z))"
         ])
-        lines.join("\n")
+        [constants, lines.join("\n")]
       end
 
-      def shape?(object)
-        object.is_a?(Sphere) || object.is_a?(Plane) || (object.is_a?(Triangle) && !object.smooth? && !object.colors && !object.opacity)
+      def check(object)
+        known = [Sphere, Plane, Triangle].any? { |type| object.is_a?(type) }
+        unless known && plain?(object.material) && !(object.is_a?(Triangle) && object.opacity&.image)
+          raise UnsupportedError, "shader engines support spheres, planes, triangles, quads, and meshes without textures only"
+        end
       end
-      private_class_method :shape?
+      private_class_method :check
 
       def plain?(material)
         !material.is_a?(MetalMap) && [material.color, material.emission].all?(Vec3) && %i[lambertian metal dielectric light].include?(material.kind)
@@ -1268,7 +1298,7 @@ module Caustics
       # A triangle is a plane with a limit. The dot products of a point with two fixed
       # vectors give its weights of b and c.
       def flat(object, index, surface)
-        point, normal, limit = object.is_a?(Plane) ? [object.point, object.normal] : triangle_plane(object)
+        point, normal, limit = object.is_a?(Plane) ? [object.point, object.normal] : [object.a, object.normal, triangle_limits(object)]
         inside = limit ? [
           "  across_#{index} = dot(point_#{index}, #{vector(limit[0])})",
           "  along_#{index} = dot(point_#{index}, #{vector(limit[1])})"
@@ -1293,13 +1323,123 @@ module Caustics
       end
       private_class_method :flat
 
-      def triangle_plane(triangle)
+      # Returns constants that hold the triangles in the order of a BvhNode, and the lines that
+      # find the closest one. NODE_NEXT of a box is the node after its subtree, and that of the
+      # triangle n is -1 - n. The other two values of a node are the corners of the box, or a
+      # corner and the normal of the triangle.
+      def mesh(triangles, camera, properties, aims)
+        tree = BvhNode.new(triangles)
+        triangles = tree.objects.compact
+        margin = [*tree.bounds.first(6), *camera.origin.to_a].map(&:abs).max * 1e-6
+        numbers = triangles.each_with_index.to_h
+        nodes = tree.objects.each_with_index.map do |triangle, node|
+          next [-1 - numbers[triangle], triangle.a, triangle.normal] if triangle
+
+          bounds = tree.bounds[node * 6, 6]
+          [tree.skips[node], bounds.first(3).map { |value| value - margin }, bounds.last(3).map { |value| value + margin }]
+        end
+        looks = triangles.map { |triangle| [triangle.material, triangle.opacity] }
+        kinds = looks.uniq.each_with_index.to_h
+        values = kinds.keys.map { |kind| properties.call(triangles[looks.index(kind)]) }
+        smooth, painted, faint = %i[normals colors opacity].map { |name| triangles.any?(&name) }
+        limits = triangles.map { |triangle| triangle_limits(triangle) }
+        constants = [
+          constant("NODE_NEXT", nodes.map(&:first)),
+          constant("NODE_FIRST", nodes.map { |node| exact(node[1]) }),
+          constant("NODE_SECOND", nodes.map { |node| exact(node[2]) }),
+          constant("ACROSS", limits.map { |limit| exact(limit[0]) }),
+          constant("ALONG", limits.map { |limit| exact(limit[1]) }),
+          constant("LOOK", looks.map { |look| kinds[look] }),
+          *values.first.keys.map { |name| constant("LOOK_#{name.upcase}", values.map { |value| value[name] }) },
+          *(constant("LOOK_OPACITY", kinds.keys.map { |_, opacity| float(opacity ? opacity.alpha : 2) }) if faint),
+          *(constant("CORNER_NORMAL", corners(triangles, :normals, [0, 0, 0])) if smooth),
+          *(constant("CORNER_COLOR", corners(triangles, :colors, [1, 1, 1])) if painted)
+        ]
+        [constants, mesh_search(nodes.length, values.first.keys, smooth: smooth, painted: painted, faint: faint, aims: aims)]
+      end
+      private_class_method :mesh
+
+      def mesh_search(count, names, smooth:, painted:, faint:, aims:)
+        axes = %w[x y z]
+        inside = "across >= 0.0 && along >= 0.0 && across + along <= 1.0"
+        blend = lambda do |name|
+          "#{name}[leaf * 3] * (1.0 - hit_across - hit_along) + #{name}[leaf * 3 + 1] * hit_across + #{name}[leaf * 3 + 2] * hit_along"
+        end
+        [
+          *axes.flat_map do |axis|
+            ["step_#{axis} = ray_direction.#{axis}", "if abs(step_#{axis}) < 0.000000000001", "  step_#{axis} = 0.000000000001", "end", "step_#{axis} = 1.0 / step_#{axis}"]
+          end,
+          *(random("", "pass", 9) if faint),
+          "hit_node = -1",
+          "hit_across = 0.0",
+          "hit_along = 0.0",
+          "node = 0",
+          "while node < #{count}",
+          "  follow = NODE_NEXT[node]",
+          "  from_first = NODE_FIRST[node] - ray_origin",
+          "  second = NODE_SECOND[node]",
+          "  if follow < 0",
+          "    leaf = -1 - follow",
+          "    slope = dot(ray_direction, second)",
+          "    if abs(slope) > 0.000001",
+          "      root = dot(from_first, second) / slope",
+          "      if root > 0.001 && root < closest",
+          "        inner = ray_direction * root - from_first",
+          "        across = dot(inner, ACROSS[leaf])",
+          "        along = dot(inner, ALONG[leaf])",
+          *("        solid = fract(pass + across * 781.3 + along * 1297.1 + root * 437.5)" if faint),
+          "        if #{inside}#{" && LOOK_OPACITY[LOOK[leaf]] > solid" if faint}",
+          "          closest = root",
+          "          hit_node = node",
+          "          hit_across = across",
+          "          hit_along = along",
+          *(["          if aiming", "            node = #{count}", "          end"] if aims),
+          "        end",
+          "      end",
+          "    end",
+          "    node += 1",
+          "  else",
+          "    from_second = second - ray_origin",
+          *axes.flat_map { |axis| ["    #{axis}_first = from_first.#{axis} * step_#{axis}", "    #{axis}_second = from_second.#{axis} * step_#{axis}"] },
+          "    enter = max(max(min(x_first, x_second), min(y_first, y_second)), max(min(z_first, z_second), 0.0))",
+          "    leave = min(min(max(x_first, x_second), max(y_first, y_second)), min(max(z_first, z_second), closest))",
+          "    if enter <= leave",
+          "      node += 1",
+          "    else",
+          "      node = follow",
+          "    end",
+          "  end",
+          "end",
+          "if hit_node >= 0",
+          "  leaf = -1 - NODE_NEXT[hit_node]",
+          "  look = LOOK[leaf]",
+          "  hit = true",
+          "  hit_point = ray_origin + ray_direction * closest",
+          "  hit_normal = NODE_SECOND[hit_node]",
+          *names.map { |name| "  #{name} = LOOK_#{name.upcase}[look]" },
+          *("  hit_color = hit_color * (#{blend.call("CORNER_COLOR")})" if painted),
+          *(["  hit_face = hit_normal", "  shade = #{blend.call("CORNER_NORMAL")}", "  if dot(shade, shade) > 0.000000000001", "    hit_normal = normalize(shade)", "  end"] if smooth),
+          "end"
+        ]
+      end
+      private_class_method :mesh_search
+
+      def triangle_limits(triangle)
         first, second = triangle.b - triangle.a, triangle.c - triangle.a
         normal = first.cross(second)
         scale = 1.0 / normal.dot(normal)
-        [triangle.a, normal.normalize, [second.cross(normal) * scale, normal.cross(first) * scale]]
+        [second.cross(normal) * scale, normal.cross(first) * scale]
       end
-      private_class_method :triangle_plane
+      private_class_method :triangle_limits
+
+      # A triangle that emits light looks the same everywhere.
+      def corners(triangles, name, default)
+        triangles.flat_map { |triangle| (!light?(triangle.material) && triangle.public_send(name) || [default] * 3).map { |value| exact(value) } }
+      end
+      private_class_method :corners
+
+      def constant(name, values) = "#{name} = [#{values.join(", ")}]"
+      private_class_method :constant
 
       # Mirrors Lamps#light. The density that a lamp point is chosen with is
       # distance * distance / (cosine * spread). The next turn of the loop follows the ray
@@ -1425,11 +1565,6 @@ module Caustics
       def light?(material) = material.kind == :light || material.emission.dot(material.emission).positive?
       private_class_method :light?
 
-      def surface_color(material)
-        light?(material) ? material.emission : material.color
-      end
-      private_class_method :surface_color
-
       # Mirrors Material#scatter.
       def scatter_direction(metal, glass, lamp_light)
         diffuse = ["ray_direction = normalize(hit_normal + scatter)", *lamp_light]
@@ -1483,6 +1618,10 @@ module Caustics
       def vector(value) = "vec3(#{value.to_a.map { |component| float(component) }.join(', ')})"
       private_class_method :vector
 
+      # Keeps the digits of very small and very large numbers.
+      def exact(value) = "vec3(#{value.to_a.map { |component| format("%.8e", component).to_f }.join(', ')})"
+      private_class_method :exact
+
       def float(value)
         format("%.9f", Float(value))
       end
@@ -1501,7 +1640,9 @@ module Caustics
 
         builder = RLSL::ShaderBuilder.new(:caustics_scene)
         builder.uniforms { int :spp; int :max_depth; int :seed }
-        builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height), clamp: clamp))
+        constants, fragment = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+        builder.helpers_source(constants.join("\n")) if constants.any?
+        builder.fragment_source(fragment)
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
         shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS)
@@ -1519,13 +1660,19 @@ module Caustics
           require "rlsl"
           raise UnsupportedError, "the :metal engine requires Metaco 0.3.0 or newer" unless Metaco.respond_to?(:read_pixels)
 
+          constants, fragment = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+          if constants.any? && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+            raise UnsupportedError, "the :metal engine requires RLSL 1.1.0 or newer for meshes"
+          end
+
           Metaco.init
           handle = Metaco.window_create(width, height, "Caustics")
           raise UnsupportedError, "Metal is not available" unless Metaco.metal_compute_available?(handle)
 
           builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
           builder.uniforms { int :spp; int :max_depth; int :seed }
-          builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height), clamp: clamp))
+          builder.helpers_source(constants.join("\n")) if constants.any?
+          builder.fragment_source(fragment)
           shader = builder.build_metal_shader
           shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS })
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))

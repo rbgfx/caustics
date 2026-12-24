@@ -480,12 +480,16 @@ RSpec.describe Caustics do
       sphere center: [0, 0, 0], radius: 1, material: lambertian(checker([1, 0, 0], [0, 1, 0]))
     end
     expect { Caustics::Engines::ShaderCodegen.generate(textured) }
-      .to raise_error(Caustics::UnsupportedError, /constant-color materials/)
+      .to raise_error(Caustics::UnsupportedError, /without textures/)
 
-    smooth = Caustics::Scene.build do
-      mesh positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian
+    corners = { positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], uvs: [[0, 0]] * 3 }
+    image = Caustics::ImageTexture.new(image: Tessel::Image.new(1, 1))
+    [{ material: scene.diffuse_light(image) }, { material: scene.lambertian, opacity: image },
+     { material: Caustics::MetalMap.new(color: Caustics::Vec3.new(1, 1, 1), image: image) }].each do |look|
+      cutout = Caustics::Scene.new
+      cutout.mesh(**corners, **look)
+      expect { Caustics::Engines::ShaderCodegen.generate(cutout) }.to raise_error(Caustics::UnsupportedError, /without textures/)
     end
-    expect { Caustics::Engines::ShaderCodegen.generate(smooth) }.to raise_error(Caustics::UnsupportedError, /flat triangles/)
   end
 
   it "generates RLSL source for constant-colored spheres" do
@@ -689,8 +693,26 @@ RSpec.describe Caustics do
       quad(a: [-1.2, -0.9, 0], b: [-0.1, -0.9, 0], c: [-0.1, -0.1, 0], d: [-1.2, -0.1, 0], material: metal([0.3, 0.4, 0.9]))
       triangle(a: [0.1, -0.9, 0.3], b: [1.3, -0.9, 0], c: [0.1, 0, 0], material: dielectric(1.5))
     end
+    # A wavy sheet of 648 triangles in each quarter, more than the shader tests one by one.
+    waves = Caustics::Scene.build do
+      background(sky: false)
+      camera(from: [0, 0, 4], to: [0, 0, 0], fov: 40)
+      sphere(center: [3, 3, 5], radius: 2, material: diffuse_light([6, 5, 4]))
+      side = 19
+      steps = [*0...side].product([*0...side])
+      indices = steps.reject { |x, y| x == side - 1 || y == side - 1 }.flat_map { |x, y| (y + x * side).then { |first| [first, first + side, first + 1, first + 1, first + side, first + side + 1] } }
+      sheet = lambda do |left, bottom, **look|
+        points = steps.map { |x, y| [left + 1.2 * x / (side - 1), bottom + 1.2 * y / (side - 1), 0.1 * Math.sin(x)] }
+        mesh(positions: points, indices: indices, **look)
+      end
+      sheet.call(-1.25, 0.05, material: lambertian([0.8, 0.8, 0.8]), colors: steps.map { |x, y| [x / 18.0, y / 18.0, 0.5] })
+      sheet.call(0.05, 0.05, material: metal([0.9, 0.7, 0.5], fuzz: 0.3), normals: steps.map { |x, _| [-0.3 * Math.cos(x), 0, 1] })
+      sheet.call(-1.25, -1.25, material: lambertian([0.9, 0.3, 0.3]), opacity: 0.4)
+      sheet.call(0.05, -1.25, material: dielectric(1.5, tint: [0.4, 0.9, 0.6]))
+      plane(point: [0, 0, -1], normal: [0, 0, 1], material: lambertian([0.2, 0.5, 0.9]))
+    end
     cache = ENV["XDG_CACHE_HOME"]
-    [ball, blurred, lit, mirrors, glass, flat].each do |scene|
+    [ball, blurred, lit, mirrors, glass, flat, waves].each do |scene|
       quarters = Dir.mktmpdir do |directory|
         ENV["XDG_CACHE_HOME"] = directory
         [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|
@@ -713,6 +735,18 @@ RSpec.describe Caustics do
     allow(Caustics::Engines::Metal).to receive(:require)
     expect { Caustics.render(Caustics::Scene.new, width: 1, height: 1, engine: :metal) }
       .to raise_error(Caustics::UnsupportedError, /Metaco 0\.3\.0/)
+  end
+
+  it "asks for a newer RLSL when it cannot draw meshes with Metal" do
+    require "rlsl"
+    Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)
+    stub_const("Metaco", Module.new { def self.read_pixels = nil })
+    stub_const("RLSL::VERSION", "1.0.1")
+    allow(Caustics::Engines::Metal).to receive(:require)
+    scene = Caustics::Scene.build do
+      mesh positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian
+    end
+    expect { Caustics.render(scene, width: 1, height: 1, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /RLSL 1\.1\.0/)
   end
 
   it "produces deterministic Perlin noise textures" do

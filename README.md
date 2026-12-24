@@ -49,7 +49,7 @@ gem install caustics
 
 - Ruby 3.1 or newer.
 - The `:rlsl_c` engine requires [RLSL](https://github.com/rbgfx/rlsl) 1.0.1 or newer.
-- The `:metal` engine requires RLSL, [Metaco](https://github.com/rbgfx/metaco) 0.3.0 or newer, and macOS with a Metal-capable device.
+- The `:metal` engine requires RLSL (1.1.0 or newer for meshes), [Metaco](https://github.com/rbgfx/metaco) 0.3.0 or newer, and macOS with a Metal-capable device.
 
 ## Quick Start
 
@@ -211,12 +211,16 @@ caustics codegen scenes/shader.rb
 caustics render scenes/glass.rb --engine rlsl_c --size 400x225 --spp 256 -o glass.png
 ~~~
 
-The <code>:rlsl_c</code> and <code>:metal</code> engines support up to 500
-spheres, planes, triangles, and quads with every material in a constant color, and
-every camera option. A quad counts as two objects. They
-converge to the image of the Ruby engine, but draw different random numbers and need
-somewhat more samples.
-Textures and meshes with `normals:` raise `Caustics::UnsupportedError`. The Metal engine requires a Metal-capable macOS host.
+The <code>:rlsl_c</code> and <code>:metal</code> engines support meshes, triangles, and
+quads, with smooth normals, vertex colors, and an `opacity:` number, and up to 500
+spheres, planes, and triangles that emit light. Every material works in a constant color,
+and so does every camera option. The engines converge to the image of the Ruby engine, but
+draw different random numbers and need somewhat more samples.
+
+Textures raise `Caustics::UnsupportedError`. A model renders if its file has no textures, or
+if you replace its materials with `material:`. Preparing a mesh takes time before the first
+sample: about one second for 2,000 triangles and five seconds for 10,000. The Metal engine
+requires a Metal-capable macOS host.
 
 ## Development
 

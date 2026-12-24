@@ -7,6 +7,7 @@
 - Render the vertex colors, emission textures, metal textures, and transparency of models, which were ignored. Models that have them will look different. Add `material:` to `Scene#model` to replace them. The glass of glTF files needs a Riggle version after 0.2.0.
 - Add `colors:` and `opacity:` to `Scene#mesh`, and `tint:` to `dielectric`.
 - Accept textures in `diffuse_light`, for a screen or a sign.
+- Render meshes of any size in the `:rlsl_c` and `:metal` engines, with smooth normals, vertex colors, and opacity. They raised an error above 500 triangles or with `normals:`. A mesh of 480 triangles renders about six times faster, and the first time, which compiles the shader, more than ten times faster. Textures still raise `Caustics::UnsupportedError`, now also those for emission and metal, which were ignored.
 
 ## [0.3.0] - 2026-12-24
 
