@@ -58,10 +58,10 @@ module Caustics
   Ray = Struct.new(:origin, :direction) do
     def at(distance) = origin + direction * distance
   end
-  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv, :object) do
+  Hit = Struct.new(:point, :normal, :t, :front_face, :material, :uv, :object, :color) do
     # Much faster than keyword_init: true, which builds a hash for every hit.
-    def initialize(point: nil, normal: nil, t: nil, front_face: nil, material: nil, uv: nil, object: nil)
-      super(point, normal, t, front_face, material, uv, object)
+    def initialize(point: nil, normal: nil, t: nil, front_face: nil, material: nil, uv: nil, object: nil, color: nil)
+      super(point, normal, t, front_face, material, uv, object, color)
     end
   end
 
@@ -303,11 +303,11 @@ module Caustics
   end
 
   class Triangle
-    attr_reader :a, :b, :c, :material, :normal
+    attr_reader :a, :b, :c, :material, :normal, :colors, :opacity
 
-    def initialize(a:, b:, c:, material:, normals: nil, uvs: nil)
+    def initialize(a:, b:, c:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
       @a, @b, @c, @material = a, b, c, material
-      @normals, @uvs = normals, uvs
+      @normals, @uvs, @colors, @opacity = normals, uvs, colors, opacity
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
       @normal = (b - a).cross(c - a).normalize
@@ -343,11 +343,14 @@ module Caustics
       distance = inverse * (e2x * qx + e2y * qy + e2z * qz)
       return unless distance >= minimum && distance <= maximum
 
+      uv = @uvs && interpolate(@uvs, u, v)
+      return if @opacity && !@opacity.solid?(uv, u, v, distance)
+
       front_face = ray.direction.dot(@normal).negative?
       normal = front_face ? @normal : -@normal
       normal = smooth_normal(normal, u, v) if @normals
       Hit.new(point: ray.at(distance), normal: normal, t: distance,
-              front_face: front_face, material: @material, uv: @uvs && interpolate(@uvs, u, v), object: self)
+              front_face: front_face, material: @material, uv: uv, object: self, color: @colors && Vec3.new(*interpolate(@colors, u, v)))
     end
 
     def bounding_box
@@ -405,7 +408,7 @@ module Caustics
       raise ArgumentError, "refractive index must be positive and finite" unless @index.finite? && @index.positive?
       fuzz = Float(fuzz)
       raise ArgumentError, "material fuzz must be finite" unless fuzz.finite?
-      raise ArgumentError, "material color and emission must be finite" unless emission.finite? && (color.respond_to?(:value) || color.finite?)
+      raise ArgumentError, "material color and emission must be finite" unless [color, emission].all? { |value| value.respond_to?(:value) || value.finite? }
       @color, @fuzz, @emission, @kind = color, fuzz.clamp(0, 1), emission, kind
     end
     attr_reader :color, :emission, :fuzz, :index, :kind
@@ -428,17 +431,57 @@ module Caustics
         reflectance = ((1 - ratio) / (1 + ratio))**2
         reflectance += (1 - reflectance) * (1 - cosine)**5
         direction = cannot_refract || reflectance > rng.rand ? incoming.reflect(hit.normal) : incoming.refract(hit.normal, ratio)
-        [Ray.new(hit.point, direction), Vec3.new(1, 1, 1)]
+        [Ray.new(hit.point, direction), color_at(hit)]
       else nil
       end
     end
 
+    # Reads the texture of a material whose emission is not one color.
+    def emission_at(hit) = read(@emission, hit)
+
     private
 
     def color_at(hit)
-      return @color unless @color.respond_to?(:value)
+      color = @color.respond_to?(:value) ? read(@color, hit) : @color
+      hit.color ? color * hit.color : color
+    end
 
-      hit.uv && @color.respond_to?(:value_at) ? @color.value_at(*hit.uv) : @color.value(hit.point)
+    def read(texture, hit) = hit.uv && texture.respond_to?(:value_at) ? texture.value_at(*hit.uv) : texture.value(hit.point)
+  end
+
+  # A surface that is metal in some places. As in glTF, the blue channel of the image tells where,
+  # and the green channel how rough the metal is.
+  class MetalMap < Material
+    def initialize(color:, image:, metallic: 1, roughness: 1, emission: Vec3.new(0, 0, 0))
+      super(color: color, emission: emission)
+      @image, @metallic, @roughness = image, metallic, roughness
+      @diffuse = Material.new(color: color)
+      @metals = {}
+    end
+
+    # Returns the plain material at a hit. Where metal fades into the rest, chance decides.
+    def pick(hit, rng)
+      _, green, blue, = @image.bytes_at(*(hit.uv || [0, 0]))
+      share = blue / 255.0 * @metallic
+      return @diffuse unless share >= 1 || (share.positive? && rng.rand < share)
+
+      @metals[green] ||= Material.new(color: @color, fuzz: (green / 255.0 * @roughness)**2, kind: :metal)
+    end
+
+    def scatter(ray, hit, rng) = pick(hit, rng).scatter(ray, hit, rng)
+  end
+
+  # Lets a part of the rays pass through a triangle: at random, or where alpha is below a cutoff.
+  class Opacity
+    def initialize(alpha, image: nil, cutoff: nil)
+      @alpha, @image, @cutoff = Float(alpha), image, cutoff
+      raise ArgumentError, "opacity must be between 0 and 1" unless @alpha.between?(0, 1)
+    end
+
+    def solid?(uv, u, v, distance)
+      alpha = @image && uv ? @alpha * @image.bytes_at(*uv)[3] / 255.0 : @alpha
+      # The last digits of where a ray hits are as good as a random number, and spare every caller an rng.
+      @cutoff ? alpha >= @cutoff : alpha > (u * 78_233.17 + v * 129_898.71 + distance * 43_758.55) % 1.0
     end
   end
 
@@ -541,7 +584,7 @@ module Caustics
       add_object(Quad.new(a: vec(a), b: vec(b), c: vec(c), d: vec(d), material: material))
     end
 
-    def mesh(positions:, indices:, material:, normals: nil, uvs: nil)
+    def mesh(positions:, indices:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
       raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
       unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }
         raise ArgumentError, "mesh index out of range"
@@ -550,11 +593,14 @@ module Caustics
       points = positions.map { |position| vec(position) }
       normals = vertex_values(normals, "normals", points.length, 3)
       uvs = vertex_values(uvs, "uvs", points.length, 2)
+      colors = vertex_values(colors&.map { |color| color&.to_a&.first(3) }, "colors", points.length, 3)
+      opacity = opacity.is_a?(ImageTexture) ? Opacity.new(1, image: opacity) : Opacity.new(opacity) unless opacity.nil? || opacity.is_a?(Opacity)
       triangles = indices.each_slice(3).filter_map do |corners|
         a, b, c = points.values_at(*corners)
         next if Triangle.collinear?(a, b, c)
 
-        Triangle.new(a: a, b: b, c: c, material: material, normals: corner_values(normals, corners), uvs: corner_values(uvs, corners))
+        Triangle.new(a: a, b: b, c: c, material: material, opacity: opacity, normals: corner_values(normals, corners),
+                     uvs: corner_values(uvs, corners), colors: corner_values(colors, corners))
       end
       triangles.each { |triangle| add_object(triangle) }
     end
@@ -569,12 +615,12 @@ module Caustics
       source = load_model(source) if source.is_a?(String) || source.respond_to?(:to_path)
       raise UnsupportedError, "models require a Riggle version with Scene#world_primitives" unless source.respond_to?(:world_primitives)
 
-      materials = Hash.new { |cache, key| cache[key] = model_material(key) }.compare_by_identity
+      looks = Hash.new { |cache, key| cache[key] = model_look(key) }.compare_by_identity
       turn = rotation_by(rotation)
       source.world_primitives.select { |primitive| primitive.mode == :triangles }.flat_map do |primitive|
+        look = material ? { material: material } : { colors: optional(primitive, :colors), **looks[primitive.material] }
         mesh(positions: primitive.positions.map { |point| turn.call(point) * scale + position }, indices: primitive.indices,
-             normals: primitive.normals&.map { |normal| normal && turn.call(normal) }, uvs: primitive.uvs,
-             material: material || materials[primitive.material])
+             normals: primitive.normals&.map { |normal| normal && turn.call(normal) }, uvs: primitive.uvs, **look)
       end
     end
 
@@ -601,8 +647,8 @@ module Caustics
     end
     def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: color.respond_to?(:value) ? color : vec(color), kind: :lambertian)
     def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz, kind: :metal)
-    def dielectric(index = 1.5) = Material.new(index: index, kind: :dielectric)
-    def diffuse_light(color) = Material.new(emission: vec(color), kind: :light)
+    def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: vec(tint), kind: :dielectric)
+    def diffuse_light(color) = Material.new(emission: color.respond_to?(:value) ? color : vec(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
     def image_texture(source, scale: 1, tint: [1, 1, 1]) = ImageTexture.new(image: source.is_a?(Tessel::Image) ? source : Tessel.read(source), scale: scale, tint: vec(tint))
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
@@ -633,23 +679,51 @@ module Caustics
       end
     end
 
-    def model_material(source)
-      return lambertian unless source
-      return diffuse_light(source.emissive) if source.emissive&.any?(&:positive?) && !source.emissive_texture
+    # Returns the material and the opacity of a Riggle material. Riggle 0.2.0 lacks some of its values.
+    def model_look(source)
+      return { material: lambertian } unless source
 
-      color = model_color(source)
-      metallic = source.metallic.to_f >= 0.5 && !source.metallic_roughness_texture
-      metallic ? metal(color, fuzz: source.roughness**2) : lambertian(color)
+      image, metal_map, glow = %i[base_color_texture metallic_roughness_texture emissive_texture].map { |name| model_image(optional(source, name)) }
+      factor = source.base_color_factor.first(3)
+      color = image ? ImageTexture.new(image: image, tint: vec(factor)) : vec(factor)
+      { material: model_material(source, color, metal_map, glow), opacity: model_opacity(source, image) }
     end
 
-    def model_color(source)
-      factor = source.base_color_factor.first(3)
-      texture = source.base_color_texture
+    def model_material(source, color, metal_map, glow)
+      shines = source.emissive&.any?(&:positive?)
+      return diffuse_light(source.emissive) if shines && !source.emissive_texture
+
+      emission = shines && glow ? ImageTexture.new(image: glow, tint: vec(source.emissive)) : vec([0, 0, 0])
+      if optional(source, :transmission).to_f >= 0.5
+        ior = optional(source, :ior).to_f
+        return Material.new(color: color, emission: emission, index: ior.positive? ? ior : 1.5, kind: :dielectric)
+      end
+      if metal_map
+        return MetalMap.new(color: color, emission: emission, image: ImageTexture.new(image: metal_map), metallic: source.metallic, roughness: source.roughness)
+      end
+      return Material.new(color: color, emission: emission) if source.metallic.to_f < 0.5 || source.metallic_roughness_texture
+
+      Material.new(color: color, emission: emission, fuzz: source.roughness**2, kind: :metal)
+    end
+
+    # OBJ materials have no alpha mode. Some of their exporters write 0 for solid materials.
+    def model_opacity(source, image)
+      mode, alpha = optional(source, :alpha_mode), (source.base_color_factor[3] || 1).clamp(0, 1)
+      case mode
+      when "MASK" then Opacity.new(alpha, image: image && ImageTexture.new(image: image), cutoff: optional(source, :alpha_cutoff) || 0.5)
+      when "BLEND" then Opacity.new(alpha, image: image && ImageTexture.new(image: image))
+      when nil then Opacity.new(alpha) if alpha.positive? && alpha < 1
+      end
+    end
+
+    def optional(source, name) = source.respond_to?(name) ? source.public_send(name) : nil
+
+    def model_image(texture)
       image = texture&.image || texture&.path
-      image ? image_texture(image, tint: factor) : factor
+      image.is_a?(String) ? Tessel.read(image) : image
     rescue SystemCallError, Tessel::UnsupportedError => error
       warn "Caustics: skipped a model texture: #{error.message}"
-      factor
+      nil
     end
 
     def vertex_values(values, name, count, size)
@@ -693,12 +767,19 @@ module Caustics
     def value(point) = pixel(point.x * @scale, point.z * @scale)
     def value_at(u, v) = pixel(u * @scale * @image.width, v * @scale * @image.height)
 
+    # Returns the red, green, blue, and alpha bytes as they are in the image.
+    def bytes_at(u, v) = bytes(u * @scale * @image.width, v * @scale * @image.height)
+
     private
 
-    def pixel(x, y)
-      return Vec3.new(0, 0, 0) if @image.width.zero? || @image.height.zero?
+    def bytes(x, y)
+      return [0, 0, 0, 0] if @image.width.zero? || @image.height.zero?
 
-      red, green, blue, = @image[x.floor % @image.width, y.floor % @image.height]
+      @image[x.floor % @image.width, y.floor % @image.height]
+    end
+
+    def pixel(x, y)
+      red, green, blue, = bytes(x, y)
       Vec3.new(decode(red) * @tint.x, decode(green) * @tint.y, decode(blue) * @tint.z)
     end
 
@@ -832,13 +913,17 @@ module Caustics
   class Lamps
     def self.of(scene)
       shapes = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }.select do |shape|
-        shape.respond_to?(:lamp_area) && !shape.material.emission.near_zero? && !surrounds?(shape, scene.camera.origin)
+        shape.respond_to?(:lamp_area) && lamp?(shape.material.emission) && !surrounds?(shape, scene.camera.origin)
       end
       new(shapes) if shapes.any?
     end
 
     def self.surrounds?(shape, point) = shape.is_a?(Sphere) && (point - shape.center).length <= shape.radius
     private_class_method :surrounds?
+
+    # Rays find what shines in several colors by chance.
+    def self.lamp?(emission) = !emission.respond_to?(:value) && !emission.near_zero?
+    private_class_method :lamp?
 
     attr_reader :shapes, :limits, :power
 
@@ -929,20 +1014,26 @@ module Caustics
       depth.times do |bounce|
         hit = scene.hit(ray, 0.001, Float::INFINITY)
         return gathered + attenuation * background(ray, scene) unless hit
-        emission = hit.material.emission
-        if emission.dot(emission).positive?
+        material = hit.material
+        emission = material.emission
+        if emission.respond_to?(:value)
+          light = attenuation * material.emission_at(hit)
+          light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
+          gathered += light
+        elsif emission.dot(emission).positive?
           light = attenuation * emission * (scattered_density ? lamps.share(ray, hit, scattered_density) : 1.0)
           light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
           return gathered + light
         end
-        scattered = hit.material.scatter(ray, hit, rng)
+        material = material.pick(hit, rng) if material.is_a?(MetalMap)
+        scattered = material.scatter(ray, hit, rng)
         return gathered unless scattered
         ray, color = scattered
         attenuation *= color
         next unless lamps
 
         # A subclass or another object may scatter in its own way.
-        diffuse = hit.material.instance_of?(Material) && hit.material.kind == :lambertian
+        diffuse = material.instance_of?(Material) && material.kind == :lambertian
         light = diffuse && bounce + 1 < depth ? lamps.light(hit, scene, rng) : nil
         if light
           light = attenuation * light
@@ -1052,7 +1143,7 @@ module Caustics
       def generate(scene, max_objects: 500, camera: scene.camera, clamp: nil)
         objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
         raise ArgumentError, "shader engine supports at most #{max_objects} objects" if objects.length > max_objects
-        unless objects.all? { |object| shape?(object) && object.material.color.is_a?(Vec3) && %i[lambertian metal dielectric light].include?(object.material.kind) }
+        unless objects.all? { |object| shape?(object) && plain?(object.material) }
           raise UnsupportedError, "RLSL codegen supports spheres, planes, and flat triangles and quads with constant-color materials only"
         end
         lights, surfaces = objects.partition { |object| light?(object.material) }
@@ -1141,9 +1232,14 @@ module Caustics
       end
 
       def shape?(object)
-        object.is_a?(Sphere) || object.is_a?(Plane) || (object.is_a?(Triangle) && !object.smooth?)
+        object.is_a?(Sphere) || object.is_a?(Plane) || (object.is_a?(Triangle) && !object.smooth? && !object.colors && !object.opacity)
       end
       private_class_method :shape?
+
+      def plain?(material)
+        !material.is_a?(MetalMap) && [material.color, material.emission].all?(Vec3) && %i[lambertian metal dielectric light].include?(material.kind)
+      end
+      private_class_method :plain?
 
       def sphere(object, index, surface)
         [
@@ -1330,9 +1426,7 @@ module Caustics
       private_class_method :light?
 
       def surface_color(material)
-        return material.emission if light?(material)
-
-        material.kind == :dielectric ? Vec3.new(1, 1, 1) : material.color
+        light?(material) ? material.emission : material.color
       end
       private_class_method :surface_color
 

@@ -255,7 +255,7 @@ RSpec.describe Caustics do
       primitive.call(look.new(base_color_factor: gray, metallic: 0, roughness: 1, emissive: [0, 0, 0])),
       primitive.call(look.new(base_color_factor: gray), mode: :lines),
       primitive.call(look.new(base_color_factor: gray, metallic: 1, roughness: 0.5)),
-      primitive.call(look.new(base_color_factor: gray, metallic: 1, roughness: 0.5, metallic_roughness_texture: ref)),
+      primitive.call(look.new(base_color_factor: gray, metallic: 1, roughness: 0.5, metallic_roughness_texture: texture.new(path: "missing.png"))),
       primitive.call(look.new(base_color_factor: gray, base_color_texture: ref, metallic: 1, roughness: 0)),
       primitive.call(look.new(base_color_factor: gray, base_color_texture: texture.new(path: path))),
       primitive.call(look.new(base_color_factor: gray, emissive: [3, 2, 1])),
@@ -264,7 +264,8 @@ RSpec.describe Caustics do
     ]
     source = Struct.new(:world_primitives).new(primitives)
     scene = Caustics::Scene.new
-    triangles = scene.model(source)
+    triangles = nil
+    expect { triangles = scene.model(source) }.to output(/skipped a model texture.*missing\.png/).to_stderr
     toward = Caustics::Ray.new(Caustics::Vec3.new(0.2, 0.2, 1), Caustics::Vec3.new(0, 0, -1))
     seen = triangles.map do |triangle|
       material = triangle.material
@@ -292,6 +293,82 @@ RSpec.describe Caustics do
     expect { scene.model(Object.new) }.to raise_error(Caustics::UnsupportedError, /world_primitives/)
   ensure
     FileUtils.remove_entry(directory) if directory
+  end
+
+  it "renders vertex colors, opacity, and textures that shine" do
+    scene = Caustics::Scene.new
+    square = lambda do |z, **look|
+      scene.mesh(positions: [[-1, 1, z], [1, 1, z], [-1, -1, z], [1, -1, z]], indices: [0, 2, 1, 1, 2, 3], uvs: [[0, 0], [1, 0], [0, 1], [1, 1]], **look)
+    end
+    hits = lambda do |x, y|
+      scene.hit(Caustics::Ray.new(Caustics::Vec3.new(x, y, 3), Caustics::Vec3.new(0, 0, -1)), 0.001, Float::INFINITY)
+    end
+
+    square.call(0, material: scene.lambertian([0.5, 1, 1]), colors: [[1, 0, 0], [0, 1, 0], [1, 0, 0, 0.5], [0, 1, 0]])
+    hit = hits.call(-0.5, 0.25)
+    color = hit.material.scatter(Caustics::Ray.new(Caustics::Vec3.new, Caustics::Vec3.new(0, 0, -1)), hit, Caustics::Rng.new).last
+    expect(color.to_a.map { |value| value.round(9) }).to eq([0.375, 0.25, 0])
+
+    # The left half is solid, so rays reach the first square on the right only.
+    half = Tessel::Image.from_rgba(2, 1, [0, 0, 255, 255, 255, 255, 255, 0].pack("C*"))
+    square.call(1, material: scene.lambertian, opacity: scene.image_texture(half))
+    expect([-0.5, 0.5].map { |x| hits.call(x, 0.25).t.round(6) }).to eq([2, 3])
+
+    square.call(2, material: scene.lambertian, opacity: 0.25)
+    random = Random.new(1)
+    solid = Array.new(4000) { hits.call(random.rand(-1.0..1.0), random.rand(-1.0..1.0)).t < 1.5 }.count(true)
+    expect(solid.fdiv(4000)).to be_within(0.03).of(0.25)
+    [-0.1, 1.5].each { |opacity| expect { square.call(3, material: scene.lambertian, opacity: opacity) }.to raise_error(ArgumentError, /opacity/) }
+    expect { square.call(3, material: scene.lambertian, colors: [[1, 1, 1]]) }.to raise_error(ArgumentError, /mesh colors must match/)
+
+    screen = Caustics::Scene.build do
+      background sky: false
+      camera from: [0, 0, 3], to: [0, 0, 0], fov: 60
+      mesh positions: [[-1, 1, 0], [1, 1, 0], [-1, -1, 0], [1, -1, 0]], indices: [0, 2, 1, 1, 2, 3], uvs: [[0, 0], [1, 0], [0, 1], [1, 1]],
+           material: diffuse_light(image_texture(half))
+      plane point: [0, -1, 0], normal: [0, 1, 0], material: lambertian
+    end
+    image = Caustics.render(screen, width: 8, height: 8, spp: 64, max_depth: 2)
+    expect([image[3, 3], image[4, 3], image[3, 0]]).to eq([[0, 0, 255, 255], [255, 255, 255, 255], [0, 0, 0, 255]])
+    expect(image[4, 6].first).to be > 40
+  end
+
+  it "keeps the metal, glass, glow, and opacity of glTF materials" do
+    texture = Struct.new(:image, :path, keyword_init: true)
+    look = Struct.new(:base_color_factor, :base_color_texture, :metallic, :roughness, :metallic_roughness_texture, :emissive, :emissive_texture,
+                      :alpha_mode, :alpha_cutoff, :transmission, :ior, keyword_init: true)
+    part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :colors, :material, keyword_init: true)
+    pixels = ->(*bytes) { texture.new(image: Tessel::Image.from_rgba(2, 1, bytes.pack("C8"))) }
+    triangle = lambda do |scene, colors: nil, **options|
+      source = part.new(mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], uvs: [[0, 0], [1, 0], [0, 1]], colors: colors,
+                        material: look.new(base_color_factor: [1, 1, 1, 1], metallic: 0, roughness: 1, **options))
+      scene.model(Struct.new(:world_primitives).new([source])).first
+    end
+    scene = Caustics::Scene.new
+    left, right = [0.2, 0.7].map { |x| Caustics::Ray.new(Caustics::Vec3.new(x, 0.1, 1), Caustics::Vec3.new(0, 0, -1)) }
+    color = ->(shape, ray) { shape.material.scatter(ray, shape.hit(ray, 0.001, 10), Caustics::Rng.new(1)).last.to_a }
+
+    painted = triangle.call(scene, colors: [[1, 0.5, 0, 1]] * 3, base_color_texture: pixels.call(255, 255, 255, 255, 0, 255, 0, 255))
+    expect([left, right].map { |ray| color.call(painted, ray).map { |value| value.round(9) } }).to eq([[1, 0.5, 0], [0, 0.5, 0]])
+
+    worn = triangle.call(scene, metallic: 1, roughness: 0.5, metallic_roughness_texture: pixels.call(0, 255, 255, 255, 0, 255, 0, 255))
+    expect([left, right].map { |ray| worn.material.pick(worn.hit(ray, 0.001, 10), Caustics::Rng.new).then { |material| [material.kind, material.fuzz] } })
+      .to eq([[:metal, 0.25], [:lambertian, 0]])
+
+    glowing = triangle.call(scene, emissive: [2, 2, 2], emissive_texture: pixels.call(255, 0, 0, 255, 0, 0, 0, 255))
+    expect([left, right].map { |ray| glowing.material.emission_at(glowing.hit(ray, 0.001, 10)).to_a }).to eq([[2, 0, 0], [0, 0, 0]])
+    expect(color.call(glowing, right)).to eq([1, 1, 1])
+
+    bottle = triangle.call(scene, base_color_factor: [0.2, 0.9, 0.3, 1], transmission: 1, ior: 1.33)
+    expect([bottle.material.kind, bottle.material.index, color.call(bottle, left)]).to eq([:dielectric, 1.33, [0.2, 0.9, 0.3]])
+
+    faint = pixels.call(9, 9, 9, 200, 9, 9, 9, 100)
+    seen = ->(**options) { triangle.call(scene, base_color_texture: faint, **options).then { |shape| [left, right].map { |ray| !shape.hit(ray, 0.001, 10).nil? } } }
+    expect(seen.call(alpha_mode: "MASK")).to eq([true, false])
+    expect(seen.call(alpha_mode: "MASK", alpha_cutoff: 0.2)).to eq([true, true])
+    expect(seen.call(alpha_mode: "OPAQUE", alpha_cutoff: 0.9)).to eq([true, true])
+    expect(seen.call(alpha_mode: "BLEND", base_color_factor: [1, 1, 1, 0])).to eq([false, false])
+    expect(seen.call(base_color_factor: [1, 1, 1, 0])).to eq([true, true])
   end
 
   it "scales, turns, and moves a model" do

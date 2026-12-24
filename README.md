@@ -128,10 +128,19 @@ scene.model statue, position: [0, 1, 0], rotation: [0, 45, 0], scale: 1 / statue
 ~~~
 
 `model "statue.obj", material: dielectric(1.5)` replaces the materials of the file.
-Transparency, vertex colors, and textures for roughness or emission are ignored.
+Otherwise these parts of a file show in the image:
+
+- Vertex colors, and the base color with its texture.
+- Metal and its roughness, with the texture that tells metal from paint. Other surfaces
+  are matte, however smooth the file makes them.
+- Emission. A material with an emission texture lights the scene where the texture is not
+  black. Rays find that light only by chance, so it needs more samples than a lamp in one color.
+- Transparency. `MASK` and `BLEND` materials of glTF files and the opacity of OBJ files let
+  a part of the rays pass. Riggle versions after 0.2.0 also read the glass of glTF files
+  (`KHR_materials_transmission`), which refracts light.
+
 A model texture that is missing or that
-[Tessel](https://github.com/rbgfx/tessel) cannot decode leaves its material in one
-color.
+[Tessel](https://github.com/rbgfx/tessel) cannot decode is left out.
 
 Add your own triangles with `mesh`. Positions can be arrays or point objects that
 respond to `to_a`. Pass `normals:` for smooth shading and `uvs:` to wrap an image
@@ -144,7 +153,11 @@ scene.mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: [0,
            material: scene.lambertian(scene.image_texture("poster.png"))
 ~~~
 
-`metal` accepts textures too. `image_texture` multiplies the image by an optional
+Pass `colors:` for one color per position, which multiplies the color of the material.
+`opacity:` is a number from 0 to 1, or an image texture whose alpha cuts shapes such as
+leaves out of the triangles.
+
+`metal` and `diffuse_light` accept textures too. `image_texture` multiplies the image by an optional
 `tint:` color.
 
 UV coordinates start at the top left of the image, as in glTF. Without `uvs:`, and on every
@@ -153,11 +166,11 @@ per unit.
 
 ### Shapes, materials, and light
 
-| Shapes | Materials | Textures for `lambertian` and `metal` |
+| Shapes | Materials | Textures for `lambertian`, `metal`, and `diffuse_light` |
 | --- | --- | --- |
 | `sphere center:, radius:` | `lambertian(color)` | `checker(color, color, scale: 1)` |
 | `plane point:, normal:` | `metal(color, fuzz: 0)` | `noise_texture(scale: 1)` |
-| `triangle a:, b:, c:` | `dielectric(1.5)`, by refractive index | `image_texture("file.png")` |
+| `triangle a:, b:, c:` | `dielectric(1.5, tint: color)`, by refractive index | `image_texture("file.png")` |
 | `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
 
 The sky lights a scene by default. Turn it off to light a room with lamps, as
