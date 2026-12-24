@@ -96,7 +96,7 @@ fix them instead.
 
 Add an OBJ or glTF model with `model`. It places every mesh of the file with its
 colors, textures, metals, and lamps. This needs the optional
-[Riggle](https://github.com/rbgfx/riggle) gem in a version newer than 0.1.2:
+[Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer:
 
 ~~~ruby
 SCENE = Caustics::Scene.build do
