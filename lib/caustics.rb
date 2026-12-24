@@ -890,11 +890,11 @@ module Caustics
   module Renderer
     module_function
 
-    def render(scene, width:, height:, spp:, max_depth:, seed: 42, progress: nil)
-      Tessel::Image.from_rgba(width, height, render_rows(scene, width: width, height: height, y_range: 0...height, spp: spp, max_depth: max_depth, seed: seed, progress: progress))
+    def render(scene, width:, height:, spp:, max_depth:, seed: 42, clamp: nil, progress: nil)
+      Tessel::Image.from_rgba(width, height, render_rows(scene, width: width, height: height, y_range: 0...height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, progress: progress))
     end
 
-    def render_rows(scene, width:, height:, y_range:, spp:, max_depth:, seed:, progress: nil)
+    def render_rows(scene, width:, height:, y_range:, spp:, max_depth:, seed:, clamp: nil, progress: nil)
       raise ArgumentError, "dimensions, spp and max_depth must be positive" unless [width, height, spp, max_depth].all? { |value| value.is_a?(Integer) && value.positive? }
       data = "".b
       scene.rebuild_acceleration!
@@ -908,7 +908,7 @@ module Caustics
           spp.times do
             rng.next_path
             ray = camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
-            color += trace(ray, scene, lamps, rng, max_depth)
+            color += trace(ray, scene, lamps, rng, max_depth, clamp)
           end
           color = color / spp
           row << [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
@@ -919,8 +919,11 @@ module Caustics
       data
     end
 
-    def trace(ray, scene, lamps, rng, depth)
+    # clamp limits what a path finds after a diffuse surface, except for the light that this
+    # surface gets straight from a lamp.
+    def trace(ray, scene, lamps, rng, depth, clamp)
       attenuation = Vec3.new(1, 1, 1)
+      diffuse_surfaces = 0
       gathered = Vec3.new
       scattered_density = nil
       depth.times do |bounce|
@@ -928,7 +931,9 @@ module Caustics
         return gathered + attenuation * background(ray, scene) unless hit
         emission = hit.material.emission
         if emission.dot(emission).positive?
-          return gathered + attenuation * emission * (scattered_density ? lamps.share(ray, hit, scattered_density) : 1.0)
+          light = attenuation * emission * (scattered_density ? lamps.share(ray, hit, scattered_density) : 1.0)
+          light = limit(light, clamp) if clamp && diffuse_surfaces > (scattered_density ? 1 : 0)
+          return gathered + light
         end
         scattered = hit.material.scatter(ray, hit, rng)
         return gathered unless scattered
@@ -938,11 +943,20 @@ module Caustics
 
         # A subclass or another object may scatter in its own way.
         diffuse = hit.material.instance_of?(Material) && hit.material.kind == :lambertian
-        light = lamps.light(hit, scene, rng) if diffuse && bounce + 1 < depth
-        gathered += attenuation * light if light
+        light = diffuse && bounce + 1 < depth ? lamps.light(hit, scene, rng) : nil
+        if light
+          light = attenuation * light
+          light = limit(light, clamp) if clamp && diffuse_surfaces.positive?
+          gathered += light
+        end
+        diffuse_surfaces += 1 if diffuse
         scattered_density = diffuse ? Lamps.diffuse_density(hit.normal, ray.direction.normalize) : nil
       end
       gathered
+    end
+
+    def limit(light, brightest)
+      light * [1.0, brightest / [light.x, light.y, light.z].max].min
     end
 
     def background(ray, scene)
@@ -950,7 +964,7 @@ module Caustics
       t = 0.5 * (ray.direction.normalize.y + 1)
       Vec3.new(1, 1, 1) * (1 - t) + Vec3.new(0.5, 0.7, 1.0) * t
     end
-    private_class_method :trace, :background
+    private_class_method :trace, :limit, :background
   end
 
   class Accumulator
@@ -976,8 +990,8 @@ module Caustics
     module Parallel
       module_function
 
-      def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, progress: nil)
-        return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
+      def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, clamp: nil, progress: nil)
+        return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
 
         count = [workers, height].min
         jobs = Array.new(count) { |first| (first...height).step(count) }
@@ -988,7 +1002,7 @@ module Caustics
             reader.close
             writer.sync = true
             begin
-              Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed) { |row| writer.write(row) }
+              Renderer.render_rows(scene, width: width, height: height, y_range: range, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp) { |row| writer.write(row) }
               writer.close
               exit! 0
             rescue StandardError
@@ -1035,7 +1049,7 @@ module Caustics
 
       module_function
 
-      def generate(scene, max_objects: 500, camera: scene.camera)
+      def generate(scene, max_objects: 500, camera: scene.camera, clamp: nil)
         objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
         raise ArgumentError, "shader engine supports at most #{max_objects} objects" if objects.length > max_objects
         unless objects.all? { |object| shape?(object) && object.material.color.is_a?(Vec3) && %i[lambertian metal dielectric light].include?(object.material.kind) }
@@ -1060,6 +1074,7 @@ module Caustics
           "  ray_direction = #{vector(camera.lower_left)} + #{vector(camera.horizontal)} * sample_u + #{vector(camera.vertical)} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
           *(["  scatter_density = -1.0", "  aiming = false", "  lamp_limit = 0.0", "  lamp_light = vec3(0.0, 0.0, 0.0)", "  scattered = vec3(0.0, 0.0, 0.0)"] if lamps),
+          *("  diffuse_surfaces = 0" if lamps && clamp),
           "  while depth < uniforms.max_depth",
           "    closest = 1000000000.0",
           "    hit = false",
@@ -1088,7 +1103,7 @@ module Caustics
             *(lamp_reached if lamps),
             "    #{"els" if lamps}if hit_light",
             *(lamp_share if lamps),
-            "      radiance += throughput * hit_color",
+            *(lamps && clamp ? clamped_light(clamp) : "      radiance += throughput * hit_color"),
             "      depth = uniforms.max_depth"
           ])
         end
@@ -1107,7 +1122,7 @@ module Caustics
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           "      ray_origin = hit_point",
           *("      scatter_density = -1.0" if lamps),
-          *scatter_direction(metal, glass, lamps ? lamp_light(lamps) : []),
+          *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp) : []),
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
@@ -1193,7 +1208,7 @@ module Caustics
       # Mirrors Lamps#light. The density that a lamp point is chosen with is
       # distance * distance / (cosine * spread). The next turn of the loop follows the ray
       # to the lamp, so that the shader tests the objects in one place only.
-      def lamp_light(lamps)
+      def lamp_light(lamps, clamp)
         chosen = lamps.shapes.each_with_index.flat_map do |shape, index|
           body = [
             *lamp_point(shape),
@@ -1203,6 +1218,7 @@ module Caustics
           index.zero? ? body : ["if lamp_choice >= #{float(lamps.limits[index - 1] / lamps.power)}", *body.map { |line| "  #{line}" }, "end"]
         end
         [
+          *("diffuse_surfaces += 1" if clamp),
           "scatter_density = max(dot(hit_normal, ray_direction), 0.0) * #{float(1 / Math::PI)}",
           "if depth + 1 < uniforms.max_depth",
           *random("  ", "lamp_first", 6),
@@ -1216,6 +1232,7 @@ module Caustics
           "  if lamp_density > 0.0 && lamp_distance > 0.002",
           "    lamp_weight = lamp_density * abs(dot(lamp_normal, lamp_direction)) * lamp_spread",
           "    lamp_light = throughput * hit_color * lamp_color * (lamp_weight / (lamp_weight + lamp_distance * lamp_distance))",
+          *(["    if diffuse_surfaces > 1", "      #{limit("lamp_light", clamp)}", "    end"] if clamp),
           "    lamp_limit = lamp_distance - 0.001",
           "    aiming = true",
           "    scattered = ray_direction",
@@ -1272,6 +1289,23 @@ module Caustics
         ]
       end
       private_class_method :lamp_share
+
+      # Mirrors the clamp of Renderer.trace.
+      def clamped_light(clamp)
+        [
+          "      found = throughput * hit_color",
+          "      if diffuse_surfaces > 1 || (diffuse_surfaces == 1 && scatter_density < 0.0)",
+          "        #{limit("found", clamp)}",
+          "      end",
+          "      radiance += found"
+        ]
+      end
+      private_class_method :clamped_light
+
+      def limit(light, brightest)
+        "#{light} = #{light} * min(1.0, #{float(brightest)} / max(max(#{light}.x, max(#{light}.y, #{light}.z)), 0.000001))"
+      end
+      private_class_method :limit
 
       # The area over which all lamps together would shine as bright as this one.
       def spread(lamps, object)
@@ -1364,7 +1398,7 @@ module Caustics
     module RlslC
       module_function
 
-      def render(scene, width:, height:, spp:, max_depth:, seed:)
+      def render(scene, width:, height:, spp:, max_depth:, seed:, clamp: nil)
         begin
           require "rlsl"
         rescue LoadError => error
@@ -1373,7 +1407,7 @@ module Caustics
 
         builder = RLSL::ShaderBuilder.new(:caustics_scene)
         builder.uniforms { int :spp; int :max_depth; int :seed }
-        builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
+        builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height), clamp: clamp))
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
         shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS)
@@ -1385,7 +1419,7 @@ module Caustics
     module Metal
       module_function
 
-      def render(scene, width:, height:, spp:, max_depth:, seed:)
+      def render(scene, width:, height:, spp:, max_depth:, seed:, clamp: nil)
         begin
           require "metaco"
           require "rlsl"
@@ -1397,7 +1431,7 @@ module Caustics
 
           builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
           builder.uniforms { int :spp; int :max_depth; int :seed }
-          builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height)))
+          builder.fragment_source(ShaderCodegen.generate(scene, camera: scene.camera.for_size(width, height), clamp: clamp))
           shader = builder.build_metal_shader
           shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS })
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))
@@ -1451,16 +1485,18 @@ module Caustics
     window&.close
   end
 
-  def render(scene, width:, height:, spp: 1, max_depth: 8, engine: :ruby, workers: 1, seed: 42, progress: nil)
+  def render(scene, width:, height:, spp: 1, max_depth: 8, engine: :ruby, workers: 1, seed: 42, clamp: nil, progress: nil)
     workers = Integer(workers)
     seed = Integer(seed)
     raise ArgumentError, "workers must be positive" unless workers.positive?
     raise ArgumentError, "dimensions, spp and max_depth must be positive" unless [width, height, spp, max_depth].all? { |value| value.is_a?(Integer) && value.positive? }
+    clamp &&= Float(clamp)
+    raise ArgumentError, "clamp must be positive and finite" unless clamp.nil? || (clamp.positive? && clamp.finite?)
     raise ArgumentError, "progress must respond to call" if progress && !progress.respond_to?(:call)
     case engine.to_sym
-    when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, progress: progress)
-    when :rlsl_c then Engines::RlslC.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed)
-    when :metal then Engines::Metal.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed)
+    when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, clamp: clamp, progress: progress)
+    when :rlsl_c then Engines::RlslC.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
+    when :metal then Engines::Metal.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
     else raise ArgumentError, "unknown engine: #{engine}"
     end
   end

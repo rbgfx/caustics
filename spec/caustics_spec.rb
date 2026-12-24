@@ -52,6 +52,8 @@ RSpec.describe Caustics do
         [["render", scene, "--size", "10"], /--size 10/],
         [["render", scene, "--bogus"], /--bogus/],
         [["render", scene, "--engine", "gpu"], /unknown engine: gpu/],
+        [["render", scene, "--clamp", "0"], /--clamp must be positive/],
+        [["codegen", scene, "--clamp", "2"], /--clamp is only valid with render/],
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
         [["render", scene, "-o", File.join(directory, "out.jpg")], /unknown image format/],
         [["codegen", File.join(root, "scenes", "weekend.rb")], /spheres/]
@@ -456,14 +458,14 @@ RSpec.describe Caustics do
 
   describe "lamps" do
     # Looks at the point of a floor below a lamp and returns its brightness.
-    def floor_light(spp:, max_depth: 2, material: nil, engine: :ruby, &block)
+    def floor_light(spp:, max_depth: 2, material: nil, engine: :ruby, clamp: nil, &block)
       scene = Caustics::Scene.build do
         background sky: false
         camera from: [3, 3, 0], to: [0, 0, 0], fov: 0.1
         plane point: [0, 0, 0], normal: [0, 1, 0], material: material || lambertian([0.5, 0.5, 0.5])
         instance_eval(&block)
       end
-      Caustics.render(scene, width: 1, height: 1, spp: spp, max_depth: max_depth, engine: engine)[0, 0].first.fdiv(255)**2
+      Caustics.render(scene, width: 1, height: 1, spp: spp, max_depth: max_depth, engine: engine, clamp: clamp)[0, 0].first.fdiv(255)**2
     end
 
     # Paths that meet the lamps by chance need many more samples.
@@ -493,6 +495,39 @@ RSpec.describe Caustics do
         sphere center: [0, 2, 0], radius: 0.05, material: diffuse_light([400, 400, 400])
       end
       expect(dome).to be_within(0.01).of(0.5 * (0.4 + 400 * (0.05 / 2)**2))
+    end
+
+    it "clamps the lamp light that arrives over a mirror, but not the direct light" do
+      lit = lambda do |scene|
+        scene.sphere center: [0, 1, 1], radius: 0.5, material: scene.diffuse_light([8, 8, 8])
+        scene.plane point: [-1, 0, 0], normal: [1, 0, 0], material: scene.metal([1, 1, 1])
+      end
+
+      { ruby: 2048, rlsl_c: 8192 }.each do |engine, spp|
+        direct = floor_light(spp: spp, engine: engine) { lit.call(self) }
+        expect(floor_light(spp: spp, max_depth: 3, engine: engine) { lit.call(self) }).to be > direct + 0.04
+        expect(floor_light(spp: spp, max_depth: 3, engine: engine, clamp: 1e-6) { lit.call(self) }).to be_within(0.005).of(direct)
+        expect(floor_light(spp: spp, engine: engine, clamp: 1e-6) { lit.call(self) }).to eq(direct)
+      end
+    end
+
+    it "does not clamp the lamps that the camera sees in a mirror" do
+      scene = Caustics::Scene.build do
+        background sky: false
+        camera from: [0, 1, 3], to: [0, 0, 0], fov: 0.1
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: metal([1, 1, 1])
+        sphere center: [0, 1, -3], radius: 0.5, material: diffuse_light([0.5, 0.5, 0.5])
+        sphere center: [9, 1, 0], radius: 0.5, material: lambertian
+      end
+      images = %i[ruby rlsl_c].product([nil, 0.01]).map { |engine, clamp| Caustics.render(scene, width: 1, height: 1, engine: engine, clamp: clamp)[0, 0].first }
+
+      expect(images).to all(be_within(1).of(180))
+    end
+
+    it "rejects a clamp that would remove all light" do
+      [0, -1, Float::NAN, Float::INFINITY].each do |clamp|
+        expect { Caustics.render(Caustics::Scene.new, width: 1, height: 1, clamp: clamp) }.to raise_error(ArgumentError, /clamp must be positive/)
+      end
     end
 
     it "keeps shadows and the limit of bounces" do

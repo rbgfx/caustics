@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Aim at lamps in the `:rlsl_c` and `:metal` engines too. `scenes/cornell.rb` with 64 samples now has the noise that it had with 1024, in a tenth of the time. The brightness is the same, but the noise pattern of scenes with lamps changes.
+- Add `clamp:` to `Caustics.render` and `--clamp` to `caustics render`. They limit the light that lamps send through glass or over mirrors, which leaves bright specks. They also darken the image, so they are off by default.
 
 ## [0.3.0] - 2026-12-24
 

@@ -174,8 +174,20 @@ end
 ~~~
 
 A lamp lights diffuse surfaces directly, so 16 samples per pixel already give a clear
-image. The light that a lamp sends through glass or over a mirror needs many more. `aperture`
-blurs everything that is not `focus_distance` away from the camera.
+image. The light that a lamp sends through glass or over a mirror needs many more, and
+leaves bright specks until then. `aperture` blurs everything that is not
+`focus_distance` away from the camera.
+
+Pass `clamp:`, or `--clamp` on the command line, to limit the brightness of the specks:
+
+~~~ruby
+Caustics.render(scene, width: 320, height: 180, spp: 16, clamp: 2)
+~~~
+
+This removes real light. With `clamp: 2`, `scenes/cornell.rb` needs about a quarter of the
+samples for the same noise, but is 4.5% darker. The bright spot below a glass ball nearly
+disappears. Direct light and lamps that the camera sees in a mirror keep their brightness.
+A lower limit removes more. Leave it out for a final image.
 
 ## Engines
 
