@@ -590,6 +590,48 @@ module Caustics
       add_object(Quad.new(a: vec(a), b: vec(b), c: vec(c), d: vec(d), material: material))
     end
 
+    # The rotation turns by degrees around the X, Y, and Z axis in this order. An image texture covers each side once.
+    def box(center:, size:, material:, rotation: [0, 0, 0])
+      center = vec(center)
+      half = vec(size.is_a?(Numeric) ? [size] * 3 : size) / 2
+      raise ArgumentError, "box size must be positive" unless half.to_a.all?(&:positive?)
+
+      turn = rotation_by(vec(rotation))
+      sides = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]].map { |side| vec(side) }
+      positions = sides.flat_map do |side|
+        up = side.y.zero? ? Vec3.new(0, 1, 0) : Vec3.new(0, 0, -side.y)
+        right = up.cross(side)
+        [side - right - up, side + right - up, side + right + up, side - right + up].map { |corner| turn.call(corner * half) + center }
+      end
+      mesh(positions: positions, indices: 6.times.flat_map { |side| [0, 1, 2, 0, 2, 3].map { |corner| side * 4 + corner } },
+           uvs: [[0, 1], [1, 1], [1, 0], [0, 0]] * 6, material: material)
+    end
+
+    # The ends are the centers of the two flat sides.
+    def cylinder(from:, to:, radius:, material:)
+      from, to = vec(from), vec(to)
+      raise ArgumentError, "cylinder radius must be positive" unless radius.positive?
+      raise ArgumentError, "cylinder ends must differ" if (to - from).length.zero?
+
+      axis = (to - from).normalize
+      side = axis.cross(axis.x.abs < 0.8 ? Vec3.new(1, 0, 0) : Vec3.new(0, 1, 0)).normalize
+      other = axis.cross(side)
+      count = 64
+      directions = Array.new(count + 1) { |step| (step * 2 * Math::PI / count).then { |angle| side * Math.cos(angle) + other * Math.sin(angle) } }
+      ring = ->(center) { directions.map { |direction| center + direction * radius } }
+      bottom, top = ring.call(from), ring.call(to)
+      row = count + 1
+      indices = count.times.flat_map do |step|
+        low, high = step, row + step
+        [low, low + 1, high + 1, low, high + 1, high]
+      end
+      caps = (1...count - 1).flat_map { |step| [2 * row, 2 * row + step + 1, 2 * row + step, 3 * row, 3 * row + step, 3 * row + step + 1] }
+      around = [1, 0].flat_map { |v| Array.new(row) { |step| [step.fdiv(count), v] } }
+      flat = directions.map { |direction| [0.5 + direction.dot(side) / 2, 0.5 - direction.dot(other) / 2] }
+      mesh(positions: bottom + top + bottom + top, indices: indices + caps, uvs: around + flat + flat,
+           normals: directions * 2 + [-axis] * row + [axis] * row, material: material)
+    end
+
     def mesh(positions:, indices:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
       raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
       unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }

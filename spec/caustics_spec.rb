@@ -190,6 +190,56 @@ RSpec.describe Caustics do
       .to raise_error(ArgumentError, /parallel to view direction/)
   end
 
+  it "closes boxes and cylinders with sides that face outward" do
+    shapes = {
+      [2, 1, 0.5] => ->(scene) { scene.box(center: [1, 2, 3], size: [4, 2, 1], rotation: [20, 30, 40], material: scene.lambertian) },
+      [0.8, 0.8, 1.5] => ->(scene) { scene.cylinder(from: [1, 2, 1.5], to: [1, 2, 4.5], radius: 0.8, material: scene.lambertian) }
+    }
+    center = Caustics::Vec3.new(1, 2, 3)
+    rng = Caustics::Rng.new(3)
+    shapes.each do |half, add|
+      scene = Caustics::Scene.new
+      add.call(scene)
+      volume = scene.objects.sum { |side| (side.a - center).dot((side.b - center).cross(side.c - center)) / 6 }
+      expected = half[0] == half[1] ? Math::PI * half[0]**2 * half[2] * 2 : half.reduce(:*) * 8
+      expect(volume).to be_within(expected * 0.002).of(expected)
+
+      200.times do
+        direction = Caustics::Vec3.random_unit(rng)
+        inside = scene.hit(Caustics::Ray.new(center, direction), 0.001, Float::INFINITY)
+        outside = scene.hit(Caustics::Ray.new(center + direction * 20, -direction), 0.001, Float::INFINITY)
+        expect([inside.front_face, outside.front_face]).to eq([false, true])
+        expect(inside.t + outside.t).to be_within(1e-6).of(20)
+      end
+    end
+  end
+
+  it "puts an image on each side of a box and around a cylinder" do
+    image = Tessel::Image.new(2, 2, fill: "#00ff00")
+    image[0, 0] = [255, 0, 0, 255]
+    texture = Caustics::ImageTexture.new(image: image)
+    material = Caustics::Scene.new.lambertian(texture)
+    box = Caustics::Scene.build { box center: [0, 0, 0], size: 2, material: material }
+    cylinder = Caustics::Scene.build { cylinder from: [0, -1, 0], to: [0, 1, 0], radius: 1, material: material }
+    look = lambda do |scene, x, y, z|
+      hit = scene.hit(Caustics::Ray.new(Caustics::Vec3.new(x, y, z), Caustics::Vec3.new(0, 0, -z / 5)), 0.001, 99)
+      texture.value_at(*hit.uv).to_a
+    end
+
+    # The red corner is at the top left of each upright side.
+    expect([[-0.5, 0.5, 5.0], [0.5, 0.5, 5.0], [-0.5, -0.5, 5.0], [0.5, 0.5, -5.0]].map { |point| look.call(box, *point) }).to eq([[1, 0, 0], [0, 1, 0], [0, 1, 0], [1, 0, 0]])
+    around = [5.0, -5.0].product([-0.5, 0.5]).map { |z, x| look.call(cylinder, x, 0.5, z) }
+    expect(around).to contain_exactly([1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0])
+    expect(look.call(cylinder, 0.5, -0.5, 5.0)).to eq([0, 1, 0])
+  end
+
+  it "rejects boxes and cylinders without a volume" do
+    scene = Caustics::Scene.new
+    expect { scene.box(center: [0, 0, 0], size: [1, 0, 1], material: scene.lambertian) }.to raise_error(ArgumentError, /size/)
+    expect { scene.cylinder(from: [0, 0, 0], to: [0, 0, 0], radius: 1, material: scene.lambertian) }.to raise_error(ArgumentError, /ends/)
+    expect { scene.cylinder(from: [0, 0, 0], to: [0, 1, 0], radius: 0, material: scene.lambertian) }.to raise_error(ArgumentError, /radius/)
+  end
+
   it "hits planes, triangles, and quads" do
     material = Caustics::Material.new
     ray = Caustics::Ray.new(Caustics::Vec3.new(0, 0, 1), Caustics::Vec3.new(0, 0, -1))

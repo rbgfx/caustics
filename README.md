@@ -175,6 +175,11 @@ per unit.
 | `plane point:, normal:` | `metal(color, fuzz: 0)` | `noise_texture(scale: 1)` |
 | `triangle a:, b:, c:` | `dielectric(1.5, tint: color)`, by refractive index | `image_texture("file.png")` |
 | `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
+| `box center:, size:, rotation: [0, 0, 0]`, turned by degrees | | |
+| `cylinder from:, to:, radius:`, by the centers of its ends | | |
+
+Leave a gap of 0.002 or more between glass and the floor below it. If both have a side at
+the same height, rounding decides which one the light meets, and the engines differ.
 
 The sky lights a scene by default. Turn it off to light a room with lamps, as
 `scenes/cornell.rb` does. A lamp may be brighter than 1:
