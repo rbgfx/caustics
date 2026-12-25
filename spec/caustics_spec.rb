@@ -707,6 +707,18 @@ RSpec.describe Caustics do
     expect(covered).to all(be_within(0.04).of(0.5))
   end
 
+  it "gives a color the same level with the Ruby and RLSL engines" do
+    [0.0, 0.3, 0.55, 1.0].each do |light|
+      scene = Caustics::Scene.build do
+        camera from: [0, 0, 1], to: [0, 0, 0]
+        plane point: [0, 0, 0], normal: [0, 0, 1], material: diffuse_light([light, light, light])
+      end
+      images = %i[ruby rlsl_c].map { |engine| Caustics.render(scene, width: 2, height: 2, engine: engine) }
+
+      expect(images.last.bytes).to eq(images.first.bytes)
+    end
+  end
+
   it "renders the same image with the Ruby and RLSL engines" do
     ball = Caustics::Scene.build do
       camera(from: [0, 0, 3], to: [0, 0, 0], fov: 40)

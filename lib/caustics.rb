@@ -2071,7 +2071,8 @@ module Caustics
         images = ShaderCodegen.image_uniforms(images)
         builder.uniforms { int :spp; int :max_depth; int :seed; images.each_key { |name| sampler2D name } }
         builder.helpers_source(constants.join("\n")) if constants.any?
-        builder.fragment_source(fragment)
+        # RLSL drops the fraction of a color level, which made images a little darker than those of the Ruby engine.
+        builder.fragment_source("#{fragment} * #{(255.999 / 255).round(9)}")
         shader = builder.compile_and_load
         bgra = "\0".b * (width * height * 4)
         shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **images)
