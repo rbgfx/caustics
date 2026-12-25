@@ -545,7 +545,8 @@ module Caustics
   end
 
   class Scene
-    attr_accessor :camera, :sky
+    attr_accessor :sky
+    attr_writer :camera
     attr_reader :objects
 
     def initialize

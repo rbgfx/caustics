@@ -7,6 +7,7 @@
 - Aim at the bright parts of a panorama, such as the sun or a window, in every engine. A model in a room that a window lights has less noise with 16 samples than it had with 64, and a sample takes about a third longer. The brightness is the same, but the noise pattern of these scenes changes. Scenes without a panorama, and with one that has no such parts, do not change.
 - Give the images of the `:rlsl_c` engine the brightness of the Ruby engine. They were up to one level of 256 darker.
 - Apply `clamp:` to the light of these bright parts, as to that of lamps.
+- Load without warnings when Ruby runs with `-w`, as `rake test` does.
 
 ## [0.4.0] - 2026-12-25
 
