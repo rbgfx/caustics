@@ -1295,16 +1295,19 @@ module Caustics
       @width, @height = Integer(width), Integer(height)
       raise ArgumentError, "accumulator dimensions must be positive" unless @width.positive? && @height.positive?
 
-      @image = Array.new(@width * @height) { Vec3.new }
+      @sums = Array.new(@width * @height * 4, 0)
       @samples = 0
     end
 
     def add(image)
       raise ArgumentError, "accumulator image dimensions do not match" unless image.width == @width && image.height == @height
 
-      image.bytes.bytes.each_slice(4).with_index { |(r, g, b, _a), index| @image[index] += Vec3.new(r / 255.0, g / 255.0, b / 255.0) }
+      image.bytes.each_byte.with_index { |byte, index| @sums[index] += byte }
       @samples += 1
-      Tessel::Image.from_rgba(@width, @height, @image.flat_map { |color| value = color / @samples; [value.x * 255, value.y * 255, value.z * 255, 255].map(&:round) }.pack("C*"))
+      half = @samples / 2
+      average = @sums.map { |sum| (sum + half) / @samples }.pack("C*")
+      3.step(average.bytesize - 1, 4) { |alpha| average.setbyte(alpha, 255) }
+      Tessel::Image.from_rgba(@width, @height, average)
     end
   end
 
@@ -2131,23 +2134,32 @@ module Caustics
           raise UnsupportedError, "RLSL is required for the :rlsl_c engine: #{error.message}"
         end
 
-        builder = RLSL::ShaderBuilder.new(:caustics_scene)
         constants, fragment, images = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
         if (images.any? || fragment.include?("NOISE_")) && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
           raise UnsupportedError, "the :rlsl_c engine requires RLSL 1.1.0 or newer for image and noise textures"
         end
 
         images = ShaderCodegen.image_uniforms(images)
-        builder.uniforms { int :spp; int :max_depth; int :seed; images.each_key { |name| sampler2D name } }
+        pixels = "\0".b * (width * height * 4)
+        shader(constants, fragment, images.keys).render(pixels, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **images)
+        Tessel::Image.from_rgba(width, height, pixels)
+      end
+
+      # Keeps the last shader, because a preview renders the same scene again for every sample.
+      def shader(*source)
+        last_source, last_shader = @last
+        return last_shader if last_source == source
+
+        constants, fragment, images = source
+        builder = RLSL::ShaderBuilder.new(:caustics_scene)
+        builder.uniforms { int :spp; int :max_depth; int :seed; images.each { |name| sampler2D name } }
         builder.helpers_source(constants.join("\n")) if constants.any?
         # RLSL drops the fraction of a color level, which made images a little darker than those of the Ruby engine.
-        builder.fragment_source("#{fragment} * #{(255.999 / 255).round(9)}")
-        shader = builder.compile_and_load
-        bgra = "\0".b * (width * height * 4)
-        shader.render(bgra, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **images)
-        rgba = bgra.bytes.each_slice(4).flat_map { |blue, green, red, alpha| [red, green, blue, alpha] }.pack("C*")
-        Tessel::Image.from_rgba(width, height, rgba)
+        # It also writes blue first, while images start with red.
+        builder.fragment_source("#{fragment}.zyx * #{(255.999 / 255).round(9)}")
+        builder.compile_and_load.tap { |shader| @last = [source, shader] }
       end
+      private_class_method :shader
     end
 
     module Metal
@@ -2192,7 +2204,7 @@ module Caustics
 
   module_function
 
-  def preview(scene, width:, height:, spp: 16, max_depth: 8, seed: 42, backend: :auto, output: nil)
+  def preview(scene, width:, height:, spp: 16, max_depth: 8, seed: 42, backend: :auto, output: nil, engine: :ruby, workers: 1)
     require "rbgl"
     spp = Integer(spp)
     raise ArgumentError, "preview spp must be positive" unless spp.positive?
@@ -2220,7 +2232,7 @@ module Caustics
       end
       break if window.should_close?
       unless paused || accumulator.samples >= spp
-        image = accumulator.add(render(scene, width: width, height: height, spp: 1, max_depth: max_depth, seed: seed + accumulator.samples))
+        image = accumulator.add(render(scene, width: width, height: height, spp: 1, max_depth: max_depth, seed: seed + accumulator.samples, engine: engine, workers: workers))
         window.set_pixels(image.bytes)
       end
       sleep(0.01) if paused || accumulator.samples >= spp

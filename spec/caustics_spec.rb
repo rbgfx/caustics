@@ -1128,6 +1128,42 @@ RSpec.describe Caustics do
     expect { accumulator.add(Tessel::Image.new(2, 1)) }.to raise_error(ArgumentError, /dimensions/)
   end
 
+  it "rounds halves of accumulated colors up and keeps the result opaque" do
+    accumulator = Caustics::Accumulator.new(256, 1)
+    images = [0, 1].map { |step| Tessel::Image.from_rgba(256, 1, (0..255).flat_map { |value| [[value + step, 255].min] * 3 + [0] }.pack("C*")) }
+    accumulator.add(images[0])
+
+    expect(accumulator.add(images[1]).bytes.unpack("C*").each_slice(4).to_a).to eq((0..255).map { |value| [[value + 1, 255].min] * 3 + [255] })
+  end
+
+  it "previews with the chosen engine and number of processes" do
+    window = Object.new
+    shown = []
+    window.define_singleton_method(:should_close?) { shown.length == 3 }
+    window.define_singleton_method(:poll_events_raw) { [] }
+    window.define_singleton_method(:set_pixels) { |bytes| shown << bytes }
+    window.define_singleton_method(:close) {}
+    stub_const("RBGL::GUI::Window", Class.new { define_singleton_method(:new) { |**| window } })
+    allow(described_class).to receive(:require).with("rbgl")
+    allow(described_class).to receive(:render).and_call_original
+    scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian([1, 1, 1]) }
+
+    described_class.preview(scene, width: 4, height: 3, spp: 8, engine: :rlsl_c, workers: 2)
+
+    expect(described_class).to have_received(:render).with(scene, hash_including(engine: :rlsl_c, workers: 2, spp: 1)).exactly(3).times
+    expect(shown.map(&:bytesize)).to eq([48] * 3)
+  end
+
+  it "notices a change of the scene between two renders of the :rlsl_c engine" do
+    scene = Caustics::Scene.new
+    colors = [[1, 0, 0], [1, 0, 0], [0, 0, 1]].map do |sky|
+      scene.background sky: sky
+      Caustics.render(scene, width: 1, height: 1, engine: :rlsl_c)[0, 0]
+    end
+
+    expect(colors).to eq([[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]])
+  end
+
   it "keeps every byte value when identical frames accumulate" do
     image = Tessel::Image.from_rgba(256, 1, (0..255).flat_map { |value| [value, value, value, 255] }.pack("C*"))
     accumulator = Caustics::Accumulator.new(256, 1)

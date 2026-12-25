@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Follow `--engine` and `--workers` in `caustics preview`, and `engine:` and `workers:` in `Caustics.preview`. It always used the Ruby engine in one process. In a small scene, one sample took the Ruby engine two seconds and `--engine rlsl_c` a few hundredths of a second.
+- Render the same scene again with the `:rlsl_c` engine without preparing its shader again, as `preview` and `--progress-gif` do for every sample.
+- Accumulate samples about three times as fast, and always round halves of a color level up.
 - Describe a scene in one line at a prompt, as in `#<Caustics::Scene objects=1800>`. The inspection of this scene had over a million characters.
 
 ## [0.5.0] - 2026-12-25

@@ -122,12 +122,14 @@ begin
   when "codegen"
     puts Caustics::Engines::ShaderCodegen.generate(scene)
   when "preview"
+    abort "caustics: preview accepts one engine" unless engines.one?
     begin
       require "rbgl"
     rescue LoadError
       abort "caustics: preview requires the optional rbgl gem"
     end
-    Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output)
+    Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output,
+                            engine: engines.first, workers: workers)
   end
 rescue Caustics::UnsupportedError => error
   abort "caustics: #{error.message}"
