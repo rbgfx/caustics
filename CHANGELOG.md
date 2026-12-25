@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.6.0] - 2026-12-25
 
 - Follow `--engine` and `--workers` in `caustics preview`, and `engine:` and `workers:` in `Caustics.preview`. It always used the Ruby engine in one process. In a small scene, one sample took the Ruby engine two seconds and `--engine rlsl_c` a few hundredths of a second.
 - Render the same scene again with the `:rlsl_c` engine without preparing its shader again, as `preview` and `--progress-gif` do for every sample.
