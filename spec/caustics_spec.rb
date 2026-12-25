@@ -11,6 +11,13 @@ RSpec.describe Caustics do
     expect(Caustics::VERSION).not_to be nil
   end
 
+  it "describes a scene without its triangles" do
+    scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian([1, 1, 1]) }
+
+    expect(scene.inspect).to eq("#<Caustics::Scene objects=1>")
+    expect(scene.noise_texture.inspect.length).to be < 200
+  end
+
   it "renders a deterministic small scene" do
     scene = Caustics::Scene.build do
       camera from: [0, 0, 3], to: [0, 0, 0], fov: 45

@@ -562,6 +562,9 @@ module Caustics
       @bvh = nil
     end
 
+    # The default output would hold every triangle.
+    def inspect = "#<#{self.class} objects=#{@objects.length}>"
+
     def self.build(&block)
       scene = new
       scene.instance_eval(&block)
@@ -952,6 +955,9 @@ module Caustics
       @y = permutation(rng)
       @z = permutation(rng)
     end
+
+    # The default output would hold hundreds of random vectors.
+    def inspect = "#<#{self.class}>"
 
     def noise(point)
       cell = [point.x.floor, point.y.floor, point.z.floor]

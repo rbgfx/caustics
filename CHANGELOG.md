@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Describe a scene in one line at a prompt, as in `#<Caustics::Scene objects=1800>`. The inspection of this scene had over a million characters.
+
 ## [0.5.0] - 2026-12-25
 
 - Add `box` and `cylinder` to scenes, for every engine.
