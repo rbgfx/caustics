@@ -896,6 +896,61 @@ RSpec.describe Caustics do
       .to raise_error(Caustics::UnsupportedError, /Metaco 0\.3\.0/)
   end
 
+  it "hides the window that Metal needs, if Metaco can" do
+    require "rlsl"
+    Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)
+    allow(Caustics::Engines::Metal).to receive(:require)
+    metaco = Module.new do
+      def self.read_pixels = nil
+      def self.metal_compute_available?(_) = false
+      def self.window_destroy(_) = nil
+      def self.init(activate: true) = activate
+      def self.window_create(_, _, _, visible: true) = visible
+    end
+    older = Module.new do
+      def self.read_pixels = nil
+      def self.metal_compute_available?(_) = false
+      def self.window_destroy(_) = nil
+      def self.init = nil
+      def self.window_create(_, _, _) = nil
+    end
+    expect(metaco).to receive(:init).with(activate: false).and_call_original
+    expect(metaco).to receive(:window_create).with(3, 2, "Caustics", visible: false).and_call_original
+
+    [metaco, older].each do |version|
+      stub_const("Metaco", version)
+      expect { Caustics.render(Caustics::Scene.new, width: 3, height: 2, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /Metal is not available/)
+    end
+  end
+
+  it "translates a scene once for all samples with Metal" do
+    require "rlsl"
+    Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)
+    allow(Caustics::Engines::Metal).to receive(:require)
+    stub_const("Metaco", Module.new do
+      def self.read_pixels(_, source:) = "\xFF".b * 4
+      def self.metal_compute_available?(_) = true
+      def self.window_destroy(_) = nil
+      def self.init(activate: true) = nil
+      def self.window_create(_, _, _, visible: true) = Object.new
+    end)
+    shader = double(render_metal: nil)
+    builds = 0
+    allow_any_instance_of(RLSL::ShaderBuilder).to receive(:build_metal_shader) do
+      builds += 1
+      shader
+    end
+    scenes = [0.25, 0.75].map { |radius| Caustics::Scene.build { sphere center: [0, 0, 0], radius: radius, material: lambertian } }
+    draw = ->(scene, seed) { Caustics.render(scene, width: 1, height: 1, spp: 1, seed: seed, engine: :metal) }
+
+    3.times { |seed| draw.call(scenes.first, seed) }
+    expect(builds).to eq(1)
+    draw.call(scenes.last, 0)
+    expect(builds).to eq(2)
+  ensure
+    Caustics::Engines::Metal.instance_variable_set(:@last, nil)
+  end
+
   it "asks for a newer RLSL when it cannot draw meshes with Metal" do
     require "rlsl"
     Object.send(:remove_const, :Metaco) if Object.autoload?(:Metaco)

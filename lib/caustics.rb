@@ -2180,18 +2180,19 @@ module Caustics
           end
           raise UnsupportedError, "the :metal engine supports at most #{MAX_IMAGES} images, but the scene has #{images.length}" if images.length > MAX_IMAGES
 
-          Metaco.init
-          handle = Metaco.window_create(width, height, "Caustics")
+          # Older versions of Metaco cannot hide the window.
+          if Metaco.method(:init).arity.zero?
+            Metaco.init
+            handle = Metaco.window_create(width, height, "Caustics")
+          else
+            Metaco.init(activate: false)
+            handle = Metaco.window_create(width, height, "Caustics", visible: false)
+          end
           raise UnsupportedError, "Metal is not available" unless Metaco.metal_compute_available?(handle)
 
-          builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
           images = ShaderCodegen.image_uniforms(images)
-          builder.uniforms { int :spp; int :max_depth; int :seed; images.each_key { |name| sampler2D name } }
-          builder.helpers_source(constants.join("\n")) if constants.any?
-          builder.fragment_source(fragment)
-          shader = builder.build_metal_shader
           textures = images.transform_values { |image| Metaco.texture_create(handle, image.width, image.height, image.bytes) }
-          shader.render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS }, textures: textures)
+          shader(constants, fragment, images.keys).render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS }, textures: textures)
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))
         rescue LoadError => error
           raise UnsupportedError, "Metaco and RLSL are required for the :metal engine: #{error.message}"
@@ -2199,6 +2200,20 @@ module Caustics
           Metaco.window_destroy(handle) if handle
         end
       end
+
+      # Keeps the last shader, as RlslC does.
+      def shader(*source)
+        last_source, last_shader = @last
+        return last_shader if last_source == source
+
+        constants, fragment, images = source
+        builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
+        builder.uniforms { int :spp; int :max_depth; int :seed; images.each { |name| sampler2D name } }
+        builder.helpers_source(constants.join("\n")) if constants.any?
+        builder.fragment_source(fragment)
+        builder.build_metal_shader.tap { |shader| @last = [source, shader] }
+      end
+      private_class_method :shader
     end
   end
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Render with the `:metal` engine without showing a window or taking the focus, with Metaco newer than 0.6.0.
+- Render the same scene again with the `:metal` engine without translating its shader again, as `preview` and `--progress-gif` do for every sample.
+
 ## [0.6.0] - 2026-12-25
 
 - Follow `--engine` and `--workers` in `caustics preview`, and `engine:` and `workers:` in `Caustics.preview`. It always used the Ruby engine in one process. In a small scene, one sample took the Ruby engine two seconds and `--engine rlsl_c` a few hundredths of a second.
