@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.7.0] - 2026-12-25
 
 - Wrap an image around a sphere like a globe, with `sphere ..., wrap: true` and `rotation:`. Every engine supports it.
 - Render with the `:metal` engine without showing a window or taking the focus, with Metaco newer than 0.6.0.
