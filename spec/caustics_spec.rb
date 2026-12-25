@@ -68,7 +68,7 @@ RSpec.describe Caustics do
         [["render", scene, "--denoise", "--spp", "1"], /at least 2 samples/],
         [["render", scene, "--denoise", "--progress-gif"], /does not work with --progress-gif/],
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
-        [["render", scene, "-o", File.join(directory, "out.jpg")], /unknown image format/],
+        [["render", scene, "-o", File.join(directory, "out.webp")], /unknown image format/],
         [["codegen", stripes], /textures of Caustics/]
       ].each do |arguments, message|
         _stdout, stderr, status = run.call(*arguments)
