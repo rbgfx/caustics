@@ -123,6 +123,22 @@ scene = Caustics::Scene.build do
 end
 ~~~
 
+Riggle 0.5.0 or newer also reads the lights of a glTF file. They have no size, so put a
+small glowing sphere in the place of each point light or spotlight:
+
+~~~ruby
+exposure = 0.05
+radius = 0.03
+room.lights.reject { |light| light.type == :directional }.each do |light|
+  brightness = exposure * light.intensity / (Math::PI * radius**2)
+  scene.sphere center: light.position, radius: radius,
+               material: scene.diffuse_light(light.color.map { |value| value * brightness })
+end
+~~~
+
+The files give the brightness of real lamps, so change `exposure` until the image is
+neither dark nor white. A sphere shines to all sides, also in the place of a spotlight.
+
 Pass `position:`, `scale:`, and `rotation:` to place the model. The rotation is in degrees
 around the X, Y, and Z axis, in this order. Use the bounds of the file to give it a size:
 
