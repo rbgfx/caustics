@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.5.0] - 2026-12-25
 
 - Add `box` and `cylinder` to scenes, for every engine.
 - Accept a color, or two colors to blend from below to above, in `background sky:`, for every engine.
