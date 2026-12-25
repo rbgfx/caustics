@@ -891,7 +891,7 @@ RSpec.describe Caustics do
       sphere center: [-1.1, 1.1, 0], radius: 0.9, material: lambertian(picture), wrap: true
       sphere center: [1.1, 1.1, 0], radius: 0.9, material: diffuse_light(picture), wrap: true, rotation: [40, 70, 20]
       sphere center: [-1.1, -1.1, 0], radius: 0.9, material: lambertian(picture)
-      mesh positions: [[0.2, -2, 0], [2, -2, 0], [1.1, -0.2, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian(picture)
+      mesh positions: [[0.2, -2, 0.3], [2, -2, 0.3], [1.1, -0.2, 0.3]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian(picture)
     end
     scenes.push(patterns, images, outside, globes) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
