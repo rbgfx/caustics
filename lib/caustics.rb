@@ -241,9 +241,14 @@ module Caustics
   end
 
   class Sphere
-    attr_reader :center, :radius, :material
-    def initialize(center:, radius:, material:)
-      @center, @radius, @material = center, radius.to_f, material
+    # An image would start again at 1.
+    BOTTOM = 0.999999
+
+    attr_reader :center, :radius, :material, :axes
+
+    # The axes tell how the sphere is turned, where an image wraps around it.
+    def initialize(center:, radius:, material:, axes: nil)
+      @center, @radius, @material, @axes = center, radius.to_f, material, axes
       raise ArgumentError, "sphere center must be finite" unless @center.finite?
       raise ArgumentError, "sphere radius must be positive and finite" unless @radius.finite? && @radius.positive?
     end
@@ -263,7 +268,13 @@ module Caustics
       point = ray.at(root)
       outward = (point - @center) / @radius
       front_face = ray.direction.dot(outward).negative?
-      Hit.new(point: point, normal: front_face ? outward : -outward, t: root, front_face: front_face, material: @material, object: self)
+      Hit.new(point: point, normal: front_face ? outward : -outward, t: root, front_face: front_face, material: @material, uv: @axes && uv(outward), object: self)
+    end
+
+    # The center of the image faces the Z axis, and its first row is at the top.
+    def uv(outward)
+      x, y, z = @axes.map { |axis| axis.dot(outward) }
+      [0.5 + Math.atan2(x, z) / (2 * Math::PI), [Math.acos(y.clamp(-1.0, 1.0)) / Math::PI, BOTTOM].min]
     end
 
     def bounding_box
@@ -588,8 +599,10 @@ module Caustics
       @bvh = nil
     end
 
-    def sphere(center:, radius:, material:)
-      add_object(Sphere.new(center: vec(center), radius: radius, material: material))
+    # With wrap, an image texture covers the sphere like a globe, which the rotation turns as in #box.
+    def sphere(center:, radius:, material:, wrap: false, rotation: [0, 0, 0])
+      axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map { |axis| rotation_by(vec(rotation)).call(vec(axis)) } if wrap
+      add_object(Sphere.new(center: vec(center), radius: radius, material: material, axes: axes))
     end
 
     def plane(point:, normal:, material:)
@@ -1420,11 +1433,11 @@ module Caustics
             **(glass ? { "hit_index" => float(material.kind == :dielectric ? material.index : 0) } : {})
           }
         end
-        constants, search = triangles.any? ? mesh(triangles, camera, properties, images, !lamps.nil?) : [[], []]
+        wrapped = images.any? && (triangles.any?(&:uvs) || shapes.any? { |object| object.is_a?(Sphere) && object.axes })
+        constants, search = triangles.any? ? mesh(triangles, camera, properties, images, wrapped, !lamps.nil?) : [[], []]
         noises = paints.flat_map { |material| [material.color, material.emission] }.grep(NoiseTexture).map(&:noise).uniq
         constants += noises.each_with_index.flat_map { |noise, index| noise_tables(noise, index) }
         smooth = triangles.any?(&:normals)
-        wrapped = images.any? && triangles.any?(&:uvs)
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -1458,6 +1471,7 @@ module Caustics
         lines << "    hit_uv = vec3(0.0, 0.0, 0.0)" if wrapped
         shapes.each_with_index do |object, index|
           surface = properties.call(object).map { |name, value| "#{name} = #{value}" }
+          surface += object.is_a?(Sphere) && object.axes ? globe(object.axes) : ["hit_uv = vec3(0.0, 0.0, 0.0)"] if wrapped
           lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
         end
         lines << "    hit_face = hit_normal" if smooth
@@ -1725,6 +1739,15 @@ module Caustics
       end
       private_class_method :sphere
 
+      # Mirrors Sphere#uv.
+      def globe(axes)
+        [
+          "outward = vec3(#{axes.map { |axis| "dot(hit_normal, #{vector(axis)})" }.join(", ")})",
+          "hit_uv = vec3(0.5 + atan2(outward.x, outward.z) * #{float(0.5 / Math::PI)}, min(acos(clamp(outward.y, -1.0, 1.0)) * #{float(1 / Math::PI)}, #{float(Sphere::BOTTOM)}), 1.0)"
+        ]
+      end
+      private_class_method :globe
+
       # A triangle is a plane with a limit. The dot products of a point with two fixed
       # vectors give its weights of b and c.
       def flat(object, index, surface)
@@ -1757,7 +1780,7 @@ module Caustics
       # find the closest one. NODE_NEXT of a box is the node after its subtree, and that of the
       # triangle n is -1 - n. The other two values of a node are the corners of the box, or a
       # corner and the normal of the triangle.
-      def mesh(triangles, camera, properties, images, aims)
+      def mesh(triangles, camera, properties, images, wrapped, aims)
         tree = BvhNode.new(triangles)
         triangles = tree.objects.compact
         margin = [*tree.bounds.first(6), *camera.origin.to_a].map(&:abs).max * 1e-6
@@ -1772,7 +1795,6 @@ module Caustics
         kinds = looks.uniq.each_with_index.to_h
         values = kinds.keys.map { |kind| properties.call(triangles[looks.index(kind)]) }
         smooth, painted, faint = %i[normals colors opacity].map { |name| triangles.any?(&name) }
-        wrapped = images.any? && triangles.any?(&:uvs)
         masks = wrapped ? kinds.keys.filter_map { |_, opacity| opacity&.image }.uniq : []
         cut = triangles.any? { |triangle| triangle.opacity&.cutoff }
         limits = triangles.map { |triangle| triangle_limits(triangle) }

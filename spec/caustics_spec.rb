@@ -90,6 +90,22 @@ RSpec.describe Caustics do
     expect(hit.t).to eq(2.0)
   end
 
+  it "wraps an image around a sphere like a globe" do
+    colors = Array.new(8) { |index| [index * 30, 255 - index * 30, 0, 255] }
+    image = Tessel::Image.from_rgba(4, 2, colors.flatten.pack("C*"))
+    texel = lambda do |direction, **options|
+      sphere = Caustics::Scene.new.then { |scene| scene.sphere(center: [5, 0, 0], radius: 2, material: scene.lambertian(scene.image_texture(image)), wrap: true, **options) }
+      direction = Caustics::Vec3.new(*direction)
+      hit = sphere.hit(Caustics::Ray.new(sphere.center + direction * 4, -direction), 0.001, Float::INFINITY)
+      colors.index(image[(hit.uv[0] * 4).floor % 4, (hit.uv[1] * 2).floor % 2])
+    end
+
+    expect([[-0.6, 0.1, 0.8], [0.6, 0.1, 0.8], [0.6, 0.1, -0.8], [-0.6, 0.1, -0.8]].map(&texel)).to eq([1, 2, 3, 0])
+    expect([[0.6, -0.1, 0.8], [0.01, 1, 0.01], [0.01, -1, 0.01], [0, -1, 0]].map { |direction| texel.call(direction) / 4 }).to eq([1, 0, 1, 1])
+    expect(texel.call([0.8, 0.1, -0.6], rotation: [0, 90, 0])).to eq(2)
+    expect(texel.call([0.1, -0.8, 0.6], rotation: [90, 0, 0])).to eq(2)
+  end
+
   it "hits the far side of a sphere from inside it" do
     sphere = Caustics::Sphere.new(center: Caustics::Vec3.new, radius: 2, material: Caustics::Material.new)
     hit = sphere.hit(Caustics::Ray.new(Caustics::Vec3.new(0, 0, 1), Caustics::Vec3.new(0, 0, -2)), 0.001, Float::INFINITY)
@@ -869,7 +885,15 @@ RSpec.describe Caustics do
       sphere(center: [-1.2, 1.2, 0], radius: 1, material: metal([0.9, 0.9, 0.9]))
       sphere(center: [1.2, -1.2, 0], radius: 1, material: lambertian([0.9, 0.9, 0.9]))
     end
-    scenes.push(patterns, images, outside) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+    globes = Caustics::Scene.build do
+      camera from: [0, 0, 4], to: [0, 0, 0], fov: 60
+      picture = image_texture(Tessel::Image.from_rgba(4, 2, Array.new(8) { |index| [index * 30, 255 - index * 30, (index % 3) * 100, 255] }.flatten.pack("C*")))
+      sphere center: [-1.1, 1.1, 0], radius: 0.9, material: lambertian(picture), wrap: true
+      sphere center: [1.1, 1.1, 0], radius: 0.9, material: diffuse_light(picture), wrap: true, rotation: [40, 70, 20]
+      sphere center: [-1.1, -1.1, 0], radius: 0.9, material: lambertian(picture)
+      mesh positions: [[0.2, -2, 0], [2, -2, 0], [1.1, -0.2, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian(picture)
+    end
+    scenes.push(patterns, images, outside, globes) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
     scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|

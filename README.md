@@ -184,11 +184,19 @@ UV coordinates start at the top left of the image, as in glTF. Without `uvs:`, a
 other shape, an image texture is projected along the Y axis with `scale` pixels
 per unit.
 
+`wrap: true` puts an image around a sphere, for example a map of the world that is twice as
+wide as high. The center of the map faces the Z axis, and `rotation:` turns it:
+
+~~~ruby
+scene.sphere center: [0, 1, 0], radius: 1, wrap: true, rotation: [0, -140, 0],
+             material: scene.lambertian(scene.image_texture("earth.png"))
+~~~
+
 ### Shapes, materials, and light
 
 | Shapes | Materials | Textures for `lambertian`, `metal`, and `diffuse_light` |
 | --- | --- | --- |
-| `sphere center:, radius:` | `lambertian(color)` | `checker(color, color, scale: 1)` |
+| `sphere center:, radius:, wrap: false` | `lambertian(color)` | `checker(color, color, scale: 1)` |
 | `plane point:, normal:` | `metal(color, fuzz: 0)` | `noise_texture(scale: 1)` |
 | `triangle a:, b:, c:` | `dielectric(1.5, tint: color)`, by refractive index | `image_texture("file.png")` |
 | `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
