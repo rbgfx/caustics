@@ -194,6 +194,13 @@ SCENE = Caustics::Scene.build do
 end
 ~~~
 
+Pass a color as `sky:` for a sky that is the same everywhere, or two colors for one that
+blends from straight below to straight above, for example for a sunset:
+
+~~~ruby
+background sky: [[0.9, 0.5, 0.3], [0.1, 0.1, 0.3]]
+~~~
+
 Pass a panorama as `sky:` to show it behind the scene, in mirrors, and in glass, and to
 light the scene with it. It is an image of all directions, twice as wide as high, whose
 center lies along the negative Z axis. Use one that is at least 4,000 pixels wide if the

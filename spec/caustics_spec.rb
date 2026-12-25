@@ -901,6 +901,34 @@ RSpec.describe Caustics do
     expect { Caustics.render(scene, width: 1, height: 1, engine: :metal) }.to raise_error(Caustics::UnsupportedError, /RLSL 1\.1\.0/)
   end
 
+  describe "colors as the sky" do
+    def look(sky, to, engine)
+      scene = Caustics::Scene.build do
+        camera from: [0, 0, 0], to: to, up: [0.1, 0.2, 1], fov: 0.1
+        background sky: sky
+      end
+      Caustics.render(scene, width: 1, height: 1, engine: engine)[0, 0]
+    end
+
+    %i[ruby rlsl_c].each do |engine|
+      it "blends from below to above with #{engine}" do
+        sunset = [[1, 0.25, 0], [0, 0.25, 1]]
+
+        expect(look(sunset, [0, -1, 0], engine)).to eq([255, 127, 0, 255])
+        expect(look(sunset, [0, 1, 0], engine)).to eq([0, 127, 255, 255])
+        expect(look(sunset, [1, 0, 0], engine)).to match([be_within(1).of(180), 127, be_within(1).of(180), 255])
+        expect(look([0.25, 0, 1], [1, 2, 0], engine)).to eq([127, 0, 255, 255])
+        expect(look(Caustics::Vec3.new(0.25, 0, 1), [1, -2, 0], engine)).to eq([127, 0, 255, 255])
+      end
+    end
+
+    it "rejects other lists" do
+      [[], [1], [1, 2], [1, 2, 3, 4], [[1, 1, 1]], [[1, 1, 1]] * 3, [[1, 1], [1, 1, 1]], [nil, nil]].each do |sky|
+        expect { Caustics::Scene.build { background sky: sky } }.to raise_error(ArgumentError, /sky must be a color/)
+      end
+    end
+  end
+
   describe "a panorama as the sky" do
     # The columns look to the back, the left, the front, and the right. The rows are above and below.
     panorama = Tessel::Image.new(4, 2)

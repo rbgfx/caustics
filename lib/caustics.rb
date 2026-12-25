@@ -544,6 +544,12 @@ module Caustics
     end
   end
 
+  # The colors straight below and straight above the camera, which blend in between.
+  Gradient = Struct.new(:below, :above) do
+    def self.of(sky) = sky.is_a?(self) ? sky : self::DAYLIGHT
+  end
+  Gradient::DAYLIGHT = Gradient.new(Vec3.new(1.0, 1.0, 1.0), Vec3.new(0.5, 0.7, 1.0)).freeze
+
   class Scene
     attr_accessor :sky
     attr_writer :camera
@@ -566,9 +572,13 @@ module Caustics
       return @camera if options.empty?
       @camera = Camera.new(**options)
     end
-    # Accepts true, false, or a panorama as a path, an image, or an image texture.
+    # Accepts true, false, a color, the two colors below and above, or a panorama as a path, an image, or an image texture.
     def background(sky: true)
-      @sky = sky.is_a?(String) || sky.respond_to?(:to_path) || sky.is_a?(Tessel::Image) ? image_texture(sky) : sky
+      @sky = case sky
+             when String, Tessel::Image, ->(source) { source.respond_to?(:to_path) } then image_texture(sky)
+             when Vec3, Array then gradient(sky)
+             else sky
+             end
     end
     def objects=(objects)
       @objects = objects
@@ -707,6 +717,14 @@ module Caustics
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
 
     private
+
+    def gradient(sky)
+      color = ->(value) { value.is_a?(Vec3) || (value.is_a?(Array) && value.length == 3 && value.all?(Numeric)) }
+      colors = color.call(sky) ? [sky, sky] : sky
+      return Gradient.new(*colors.map { |value| vec(value) }) if colors.length == 2 && colors.all?(&color)
+
+      raise ArgumentError, "sky must be a color, as in [0.5, 0.7, 1.0], or two colors, below and above"
+    end
 
     def vec(value)
       value.is_a?(Vec3) ? value : Vec3.new(*value)
@@ -1259,7 +1277,8 @@ module Caustics
       return scene.sky.toward(ray.direction.normalize) if scene.sky.is_a?(ImageTexture)
 
       t = 0.5 * (ray.direction.normalize.y + 1)
-      Vec3.new(1, 1, 1) * (1 - t) + Vec3.new(0.5, 0.7, 1.0) * t
+      sky = Gradient.of(scene.sky)
+      sky.below * (1 - t) + sky.above * t
     end
     private_class_method :encode, :trace, :limit, :background
   end
@@ -1483,7 +1502,8 @@ module Caustics
       def background(sky, images, lamps, clamp)
         return ["background_t = 0.0", "radiance += throughput * vec3(0.0, 0.0, 0.0)"] unless sky
         unless sky.is_a?(ImageTexture)
-          return ["background_t = 0.5 * (unit_direction.y + 1.0)", "radiance += throughput * (vec3(1.0, 1.0, 1.0) * (1.0 - background_t) + vec3(0.5, 0.7, 1.0) * background_t)"]
+          sky = Gradient.of(sky)
+          return ["background_t = 0.5 * (unit_direction.y + 1.0)", "radiance += throughput * (#{vector(sky.below)} * (1.0 - background_t) + #{vector(sky.above)} * background_t)"]
         end
 
         light = "throughput * #{vector(sky.tint)} * #{decoded(sky)}"

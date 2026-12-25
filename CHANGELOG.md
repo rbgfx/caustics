@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add `box` and `cylinder` to scenes, for every engine.
+- Accept a color, or two colors to blend from below to above, in `background sky:`, for every engine.
 - Read HDR images in the Radiance format (`.hdr`) in `image_texture` and `background sky:`. A sun can now be as bright as it is, and cast shadows. Every engine supports them.
 - Aim at the bright parts of a panorama, such as the sun or a window, in every engine. A model in a room that a window lights has less noise with 16 samples than it had with 64, and a sample takes about a third longer. The brightness is the same, but the noise pattern of these scenes changes. Scenes without a panorama, and with one that has no such parts, do not change.
 - Give the images of the `:rlsl_c` engine the brightness of the Ruby engine. They were up to one level of 256 darker.
