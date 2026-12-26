@@ -516,9 +516,9 @@ module Caustics
 
   class Camera
     attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius, :exposure
-    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: nil, aperture: 0, focus_distance: 10, exposure: 1)
+    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: nil, fov: 20, aspect: nil, aperture: 0, focus_distance: 10, exposure: 1)
       @origin = vec(from)
-      raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up].all? { |value| vec(value).finite? }
+      raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up || [0, 1, 0]].all? { |value| vec(value).finite? }
       @fixed_aspect = !aspect.nil?
       fov, aspect, aperture, focus_distance, exposure = [fov, aspect || 16.0 / 9, aperture, focus_distance, exposure].map { |value| Float(value) }
       raise ArgumentError, "camera fov must be between 0 and 180 degrees" unless fov.positive? && fov < 180
@@ -530,6 +530,8 @@ module Caustics
       @viewport_height = 2 * Math.tan(theta / 2)
       forward = (vec(to) - @origin).normalize
       raise ArgumentError, "camera target must differ from origin" if forward.near_zero?
+      # Straight up or down, the top of the image is the far side of the scene, as on a map.
+      up ||= forward.cross(vec([0, 1, 0])).near_zero? ? [0, 0, forward.y] : [0, 1, 0]
       right = forward.cross(vec(up)).normalize
       raise ArgumentError, "camera up must not be parallel to view direction" if right.near_zero?
       @lens_radius = aperture / 2
@@ -1478,6 +1480,7 @@ module Caustics
           *lens(camera),
           "  ray_direction = #{vector(camera.lower_left)} + #{vector(camera.horizontal)} * sample_u + #{vector(camera.vertical)} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
+          "  nearest = 0.001",
           *(["  scatter_density = -1.0", "  aiming = false", "  lamp_limit = 0.0", "  lamp_light = vec3(0.0, 0.0, 0.0)", "  scattered = vec3(0.0, 0.0, 0.0)"] if lamps),
           *("  diffuse_surfaces = 0" if lamps && clamp),
           "  while depth < uniforms.max_depth",
@@ -1494,6 +1497,7 @@ module Caustics
         lines << "    hit_index = 0.0" if glass
         lines << "    hit_paint = -1" if paints.any?
         lines << "    hit_uv = vec3(0.0, 0.0, 0.0)" if wrapped
+        lines.concat(["    ray_square = dot(ray_direction, ray_direction)", "    ray_share = 1.0 / ray_square"]) if shapes.any?(Sphere)
         shapes.each_with_index do |object, index|
           surface = properties.call(object).map { |name, value| "#{name} = #{value}" }
           surface += object.is_a?(Sphere) && object.axes ? globe(object.axes) : ["hit_uv = vec3(0.0, 0.0, 0.0)"] if wrapped
@@ -1527,6 +1531,8 @@ module Caustics
           "      scatter_angle = scatter_turn * #{float(2 * Math::PI)}",
           "      scatter_radius = sqrt(max(1.0 - scatter_z * scatter_z, 0.0))",
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
+          # A 32-bit float has about seven digits, so points with large coordinates miss their surface by more.
+          "      nearest = max(0.001, (length(ray_origin) + length(hit_point)) * 0.000001)",
           "      ray_origin = hit_point",
           *("      scatter_density = -1.0" if lamps),
           *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp, sky, images) : []),
@@ -1745,18 +1751,17 @@ module Caustics
           "center_#{index} = #{vector(object.center)}",
           "offset_#{index} = ray_origin - center_#{index}",
           "half_b_#{index} = dot(offset_#{index}, ray_direction)",
-          "a_#{index} = dot(ray_direction, ray_direction)",
-          "discriminant_#{index} = half_b_#{index} * half_b_#{index} - a_#{index} * (dot(offset_#{index}, offset_#{index}) - #{float(object.radius * object.radius)})",
+          "discriminant_#{index} = half_b_#{index} * half_b_#{index} - ray_square * (dot(offset_#{index}, offset_#{index}) - #{float(object.radius * object.radius)})",
           "if discriminant_#{index} >= 0.0",
-          "  root_#{index} = (-half_b_#{index} - sqrt(discriminant_#{index})) / a_#{index}",
-          "  if root_#{index} <= 0.001 || root_#{index} >= closest",
-          "    root_#{index} = (-half_b_#{index} + sqrt(discriminant_#{index})) / a_#{index}",
+          "  root_#{index} = (-half_b_#{index} - sqrt(discriminant_#{index})) * ray_share",
+          "  if root_#{index} <= nearest || root_#{index} >= closest",
+          "    root_#{index} = (-half_b_#{index} + sqrt(discriminant_#{index})) * ray_share",
           "  end",
-          "  if root_#{index} > 0.001 && root_#{index} < closest",
+          "  if root_#{index} > nearest && root_#{index} < closest",
           "    closest = root_#{index}",
           "    hit = true",
-          "    hit_point = ray_origin + ray_direction * root_#{index}",
-          "    hit_normal = normalize(hit_point - center_#{index})",
+          "    hit_normal = normalize(offset_#{index} + ray_direction * root_#{index})",
+          "    hit_point = center_#{index} + hit_normal * #{float(object.radius)}",
           *surface.map { |line| "    #{line}" },
           "  end",
           "end"
@@ -1789,7 +1794,7 @@ module Caustics
           "  root_#{index} = dot(offset_#{index}, normal_#{index}) * -1.0 / slope_#{index}",
           *("  point_#{index} = offset_#{index} + ray_direction * root_#{index}" if limit),
           *inside,
-          "  if root_#{index} > 0.001 && root_#{index} < closest#{" && across_#{index} >= 0.0 && along_#{index} >= 0.0 && across_#{index} + along_#{index} <= 1.0" if limit}",
+          "  if root_#{index} > nearest && root_#{index} < closest#{" && across_#{index} >= 0.0 && along_#{index} >= 0.0 && across_#{index} + along_#{index} <= 1.0" if limit}",
           "    closest = root_#{index}",
           "    hit = true",
           "    hit_point = ray_origin + ray_direction * root_#{index}",
@@ -1881,7 +1886,7 @@ module Caustics
           "    slope = dot(ray_direction, second)",
           "    if abs(slope) > 0.000001",
           "      root = dot(from_first, second) / slope",
-          "      if root > 0.001 && root < closest",
+          "      if root > nearest && root < closest",
           "        inner = ray_direction * root - from_first",
           "        across = dot(inner, ACROSS[leaf])",
           "        along = dot(inner, ALONG[leaf])",
@@ -1961,11 +1966,11 @@ module Caustics
           "  lamp_distance = length(lamp_path)",
           "  lamp_direction = lamp_path / max(lamp_distance, 0.000001)",
           "  lamp_density = max(dot(hit_normal, lamp_direction), 0.0) * #{float(1 / Math::PI)}",
-          "  if lamp_density > 0.0 && lamp_distance > 0.002",
+          "  if lamp_density > 0.0 && lamp_distance > nearest * 2.0",
           "    lamp_weight = lamp_density * abs(dot(lamp_normal, lamp_direction)) * lamp_spread",
           "    lamp_light = throughput * hit_color * lamp_color * (lamp_weight / (lamp_weight + lamp_distance * lamp_distance))",
           *dim,
-          "    lamp_limit = lamp_distance - 0.001",
+          "    lamp_limit = lamp_distance - nearest",
           *aim,
           "  end"
         ]

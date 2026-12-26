@@ -214,6 +214,13 @@ RSpec.describe Caustics do
     expect(horizontal).to be_within(2).of(vertical / 2.0)
   end
 
+  it "looks straight down and up with the far side of the scene at the top" do
+    down, up = [1, -1].map { |side| Caustics::Camera.new(from: [0, 5 * side, 0], to: [0, 0, 0]) }
+    expect(down.up.to_a).to eq([0, 0, -1])
+    expect(up.up.to_a).to eq([0, 0, 1])
+    expect(Caustics::Camera.new(from: [0, 5, 0], to: [0, 0, 0], up: [1, 0, 0]).up.to_a).to eq([1, 0, 0])
+  end
+
   it "rejects invalid camera bases" do
     expect { Caustics::Camera.new(from: [0, 0, 0], to: [0, 0, 0]) }
       .to raise_error(ArgumentError, /target must differ/)
@@ -1295,6 +1302,25 @@ RSpec.describe Caustics do
 
     expect(described_class).to have_received(:render).with(scene, hash_including(engine: :rlsl_c, workers: 2, spp: 1)).exactly(3).times
     expect(shown.map(&:bytesize)).to eq([48] * 3)
+  end
+
+  it "gives a scene the same light at any size with the :rlsl_c engine" do
+    begin
+      require "rlsl"
+    rescue LoadError
+      skip "RLSL is not available"
+    end
+
+    lights = [1, 3000].map do |size|
+      scene = Caustics::Scene.build do
+        camera from: [3 * size, 2.5 * size, 5 * size], to: [0, 0.6 * size, 0], fov: 35
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.6, 0.6, 0.6])
+        sphere center: [-0.8 * size, 0.7 * size, 0], radius: 0.7 * size, material: lambertian([0.8, 0.4, 0.3])
+        box center: [0.9 * size, 0.5 * size, 0], size: [size] * 3, rotation: [0, 30, 0], material: lambertian([0.3, 0.5, 0.8])
+      end
+      Caustics.render(scene, width: 48, height: 30, spp: 64, engine: :rlsl_c).bytes.unpack("C*").sum.fdiv(48 * 30 * 4)
+    end
+    expect(lights[1]).to be_within(0.3).of(lights[0])
   end
 
   it "notices a change of the scene between two renders of the :rlsl_c engine" do

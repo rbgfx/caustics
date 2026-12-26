@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Draw cones, lampshades, and vases: `cylinder` takes another radius for its second end with `to_radius:`. Every engine supports it.
+- Render large scenes without dark speckles in the `:rlsl_c` and `:metal` engines, such as a model in millimeters. With coordinates in the hundreds, surfaces were in their own shadow.
+- Look straight down or up with `camera`, without `up:`. It raised an error.
 - Explain that `material:` needs a material when it gets a color, as soon as the scene is built.
 - Name the valid values when an option has an unknown one.
 
