@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.9.0] - 2026-12-26
 
 - Use all processors in `caustics render`. It used one without `--workers`.
 - Draw cones, lampshades, and vases: `cylinder` takes another radius for its second end with `to_radius:`. Every engine supports it.
