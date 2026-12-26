@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Explain that `material:` needs a material when it gets a color, as soon as the scene is built.
+- Name the valid values when an option has an unknown one.
 
 ## [0.8.0] - 2026-12-26
 

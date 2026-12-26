@@ -2318,7 +2318,7 @@ module Caustics
     when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, clamp: clamp, denoise: denoise, progress: progress)
     when :rlsl_c then Engines::RlslC.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
     when :metal then Engines::Metal.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)
-    else raise ArgumentError, "unknown engine: #{engine}"
+    else raise ArgumentError, "unknown engine: #{engine}; use ruby, rlsl_c, or metal"
     end
   end
 
