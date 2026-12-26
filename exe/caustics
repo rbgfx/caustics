@@ -25,7 +25,7 @@ progress_gif = false
 parser = OptionParser.new do |options|
   options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
   options.version = Caustics::VERSION
-  options.on("-o FILE", "Output image, #{output} by default; for codegen, a file for the code") { |value| output = value; output_explicit = true }
+  options.on("-o FILE", "Output image, #{output} by default, or - for a PNG on the standard output; for codegen, a file for the code") { |value| output = value; output_explicit = true }
   options.on("--size WxH", /\A\d+x\d+\z/, "Image size, #{size.join("x")} by default") { |value| size = value.split("x").map(&:to_i) }
   options.on("--spp N", Integer, "Samples per pixel, #{spp} by default") { |value| spp = value }
   options.on("--workers N", Integer, "Render processes; one for each processor by default, and 1 in preview") { |value| workers = value }
@@ -68,7 +68,7 @@ if %w[render preview].include?(command)
   abort "caustics: output directory not found: #{File.dirname(output)}" unless File.directory?(File.dirname(output))
   if progress_gif
     abort "caustics: --progress-gif output must end in .gif" unless File.extname(output).downcase == ".gif"
-  else
+  elsif command == "preview" || output != "-"
     begin
       Dir.mktmpdir { |directory| Tessel::Image.new(1, 1).write(File.join(directory, "probe#{File.extname(output)}")) }
     rescue Tessel::UnsupportedError
@@ -116,10 +116,11 @@ begin
         end
       end
     else
-      Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
-                      workers: workers, seed: seed, engine: engines.first, clamp: clamp, denoise: denoise, progress: progress).write(output)
+      image = Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
+                              workers: workers, seed: seed, engine: engines.first, clamp: clamp, denoise: denoise, progress: progress)
+      output == "-" ? $stdout.binmode.write(Tessel::PNG.encode(image)) : image.write(output)
     end
-    puts output
+    puts output unless output == "-"
   when "bench"
     results = Caustics.benchmark(scene, engines: engines, width: size[0], height: size[1], spp: spp, max_depth: max_depth)
     baseline = results[:ruby] || results.values.first

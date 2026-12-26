@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Write a PNG to the standard output with `caustics render … -o -`, for example for `| termvas view -`, which shows it in the terminal.
 - Write the code to a file with `caustics codegen SCENE.rb -o FILE`. The option had no effect.
 - Point to `-o` in `caustics render scene.rb image.png`. The name was ignored.
 

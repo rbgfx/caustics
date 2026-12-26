@@ -71,6 +71,9 @@ the picture gets clear much sooner.
 `caustics --help` lists every option. `render` uses all processors, and `--workers 1` only one. In a terminal, `render` shows the progress
 and the remaining time of the Ruby engine.
 
+`-o -` writes a PNG to the standard output. `caustics render scenes/glass.rb -o - | termvas view -`
+shows it in the terminal with [Termvas](https://github.com/rbgfx/termvas).
+
 `--progress-gif` writes a cumulative frame after every sample. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use it.
 
 Use the Ruby API directly:

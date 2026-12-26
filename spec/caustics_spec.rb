@@ -565,6 +565,17 @@ RSpec.describe Caustics do
     expect { Caustics.render(scene, width: 4, height: 4, workers: 2) }.to raise_error(Caustics::Error, /render worker failed/)
   end
 
+  it "writes an image to the standard output" do
+    command = [RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), File.expand_path("../exe/caustics", __dir__)]
+    Dir.mktmpdir do |directory|
+      stdout, stderr, status = Open3.capture3(*command, "render", "scenes/shader.rb", "--size", "4x2", "--spp", "1", "-o", "-", chdir: directory)
+      expect(status.success?).to be(true), stderr
+      image = Tessel::PNG.decode(stdout.b)
+      expect([image.width, image.height, Dir.children(directory)]).to eq([4, 2, []])
+      expect(Open3.capture3(*command, "preview", "scenes/shader.rb", "-o", "-", chdir: directory)[1]).to eq("caustics: unknown image format: -\n")
+    end
+  end
+
   it "finds the included scenes from any directory" do
     command = File.expand_path("../exe/caustics", __dir__)
     library = File.expand_path("../lib", __dir__)
