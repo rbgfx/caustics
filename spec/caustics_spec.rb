@@ -166,7 +166,7 @@ RSpec.describe Caustics do
     expect { Caustics::Material.new(index: Float::INFINITY) }.to raise_error(ArgumentError, /refractive index/)
     expect { Caustics::Material.new(fuzz: Float::NAN) }.to raise_error(ArgumentError, /fuzz/)
     expect { Caustics::NoiseTexture.new(scale: Float::INFINITY) }.to raise_error(ArgumentError, /scale/)
-    %i[aspect focus_distance aperture].each do |name|
+    %i[aspect focus_distance aperture exposure].each do |name|
       expect { Caustics::Camera.new(**{ name => Float::INFINITY }) }.to raise_error(ArgumentError, /camera/)
     end
   end
@@ -790,6 +790,24 @@ RSpec.describe Caustics do
 
       expect(images.last.bytes).to eq(images.first.bytes)
     end
+  end
+
+  it "makes the image brighter with the exposure of the camera" do
+    scene = lambda do |light, exposure|
+      Caustics::Scene.build do
+        camera from: [0, 0, 3], to: [0, 0, 0], fov: 40, exposure: exposure
+        background sky: [light, light, light]
+        sphere center: [0, 0, 0], radius: 0.5, material: lambertian([0.5, 0.5, 0.5])
+      end
+    end
+
+    [:ruby, :rlsl_c].each do |engine|
+      images = [[0.125, 4], [0.5, 1], [4, 0.125]].map { |light, exposure| Caustics.render(scene.call(light, exposure), width: 8, height: 8, spp: 2, engine: engine).bytes }
+      expect(images.uniq.length).to eq(1)
+    end
+    denoised = [[0.125, 4], [0.5, 1]].map { |light, exposure| Caustics.render(scene.call(light, exposure), width: 8, height: 8, spp: 2, denoise: true).bytes }
+    expect(denoised.uniq.length).to eq(1)
+    expect { Caustics::Camera.new(exposure: 0) }.to raise_error(ArgumentError, "camera exposure must be finite and positive")
   end
 
   it "renders the same image with the Ruby and RLSL engines" do

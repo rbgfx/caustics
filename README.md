@@ -219,6 +219,9 @@ SCENE = Caustics::Scene.build do
 end
 ~~~
 
+Pass `exposure: 2` to `camera` for an image that shows all light twice as bright, or
+`exposure: 0.5` for half, without a change to the lamps and the sky.
+
 Pass a color as `sky:` for a sky that is the same everywhere, or two colors for one that
 blends from straight below to straight above, for example for a sunset:
 

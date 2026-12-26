@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Make the whole image brighter or darker with `camera exposure:`. Every engine supports it.
+
 ## [0.7.0] - 2026-12-25
 
 - Wrap an image around a sphere like a globe, with `sphere ..., wrap: true` and `rotation:`. Every engine supports it.

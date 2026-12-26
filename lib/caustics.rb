@@ -500,16 +500,17 @@ module Caustics
   end
 
   class Camera
-    attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius
-    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: nil, aperture: 0, focus_distance: 10)
+    attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius, :exposure
+    def initialize(from: [13, 2, 3], to: [0, 0, 0], up: [0, 1, 0], fov: 20, aspect: nil, aperture: 0, focus_distance: 10, exposure: 1)
       @origin = vec(from)
       raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up].all? { |value| vec(value).finite? }
       @fixed_aspect = !aspect.nil?
-      fov, aspect, aperture, focus_distance = [fov, aspect || 16.0 / 9, aperture, focus_distance].map { |value| Float(value) }
+      fov, aspect, aperture, focus_distance, exposure = [fov, aspect || 16.0 / 9, aperture, focus_distance, exposure].map { |value| Float(value) }
       raise ArgumentError, "camera fov must be between 0 and 180 degrees" unless fov.positive? && fov < 180
       raise ArgumentError, "camera aspect must be finite and positive" unless aspect.finite? && aspect.positive?
       raise ArgumentError, "camera focus distance must be finite and positive" unless focus_distance.finite? && focus_distance.positive?
       raise ArgumentError, "camera aperture must be finite and non-negative" unless aperture.finite? && !aperture.negative?
+      raise ArgumentError, "camera exposure must be finite and positive" unless exposure.finite? && exposure.positive?
       theta = fov * Math::PI / 180
       @viewport_height = 2 * Math.tan(theta / 2)
       forward = (vec(to) - @origin).normalize
@@ -518,6 +519,7 @@ module Caustics
       raise ArgumentError, "camera up must not be parallel to view direction" if right.near_zero?
       @lens_radius = aperture / 2
       @focus_distance = focus_distance
+      @exposure = exposure
       @right, @up, @forward = right, right.cross(forward), forward
       frame(aspect)
     end
@@ -1220,6 +1222,7 @@ module Caustics
             rng.next_path
             ray = camera.ray((x + rng.rand) / width.to_f, (height - 1 - y + rng.rand) / height.to_f, rng)
             sample = trace(ray, scene, lamps, rng, max_depth, clamp, record)
+            sample *= camera.exposure unless camera.exposure == 1
             color += sample
             record&.add(sample)
           end
@@ -1515,7 +1518,7 @@ module Caustics
           "  end",
           "  sample += 1",
           "end",
-          "average = radiance / (uniforms.spp + 0.0)",
+          "average = radiance#{" * #{float(camera.exposure)}" unless camera.exposure == 1} / (uniforms.spp + 0.0)",
           "vec3(sqrt(average.x), sqrt(average.y), sqrt(average.z))"
         ])
         [constants, lines.join("\n"), images]
