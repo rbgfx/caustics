@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Explain that `material:` needs a material when it gets a color, as soon as the scene is built.
+
 ## [0.8.0] - 2026-12-26
 
 - Make the whole image brighter or darker with `camera exposure:`. Every engine supports it.

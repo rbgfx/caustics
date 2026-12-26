@@ -171,6 +171,14 @@ RSpec.describe Caustics do
     end
   end
 
+  it "names a color that is given in place of a material" do
+    scene = Caustics::Scene.new
+    message = "material must be a material such as lambertian([0.8, 0.2, 0.2]), got [1, 0, 0]"
+    expect { scene.sphere(center: [0, 0, 0], radius: 1, material: [1, 0, 0]) }.to raise_error(ArgumentError, message)
+    expect { scene.box(center: [0, 0, 0], size: [1, 1, 1], material: [1, 0, 0]) }.to raise_error(ArgumentError, message)
+    expect(scene.objects).to be_empty
+  end
+
   it "rejects non-finite positions and colors when the scene is built" do
     scene = Caustics::Scene.new
     material = scene.lambertian

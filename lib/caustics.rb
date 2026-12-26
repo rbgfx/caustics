@@ -848,6 +848,10 @@ module Caustics
     end
 
     def add_object(object)
+      unless object.material.respond_to?(:emission)
+        raise ArgumentError, "material must be a material such as lambertian([0.8, 0.2, 0.2]), got #{object.material.inspect}"
+      end
+
       @objects << object
       @bvh = nil
       object
