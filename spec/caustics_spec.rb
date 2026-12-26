@@ -576,7 +576,7 @@ RSpec.describe Caustics do
     root = File.expand_path("..", __dir__)
     Dir.mktmpdir do |directory|
       output = File.join(directory, "out.png")
-      command = [RbConfig.ruby, "exe/caustics", "render", File.join(root, "scenes", "shader.rb"), "--size", "8x8", "-o", output]
+      command = [RbConfig.ruby, "exe/caustics", "render", File.join(root, "scenes", "shader.rb"), "--size", "8x8", "--workers", "1", "-o", output]
       terminal = +""
       PTY.spawn(*command, chdir: root) do |reader, _writer, pid|
         loop { terminal << reader.readpartial(4096) }

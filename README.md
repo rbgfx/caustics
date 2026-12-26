@@ -58,7 +58,7 @@ gem install caustics
 Render the included scene:
 
 ~~~sh
-caustics render scenes/weekend.rb --size 400x225 --spp 16 --workers 4 -o out.png
+caustics render scenes/weekend.rb --size 400x225 --spp 16 -o out.png
 caustics render scenes/weekend.rb --size 400x225 --spp 16 --progress-gif -o progress.gif
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
@@ -68,7 +68,7 @@ The gem includes `scenes/weekend.rb`, `scenes/cornell.rb`, `scenes/glass.rb`, an
 and needs the optional [RBGL](https://github.com/rbgfx/rbgl) gem. With `--engine rlsl_c`,
 the picture gets clear much sooner.
 
-`caustics --help` lists every option. In a terminal, `render` shows the progress
+`caustics --help` lists every option. `render` uses all processors, and `--workers 1` only one. In a terminal, `render` shows the progress
 and the remaining time of the Ruby engine.
 
 `--progress-gif` writes a cumulative frame after every sample. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use it.

@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "etc"
 require "optparse"
 require "tmpdir"
 require "caustics"
@@ -11,7 +12,7 @@ output = "out.png"
 output_explicit = false
 size = [400, 225]
 spp = 4
-workers = 1
+workers = nil
 seed = 42
 max_depth = 8
 engines = [:ruby]
@@ -24,7 +25,7 @@ parser = OptionParser.new do |options|
   options.on("-o FILE", "Output image, #{output} by default") { |value| output = value; output_explicit = true }
   options.on("--size WxH", /\A\d+x\d+\z/, "Image size, #{size.join("x")} by default") { |value| size = value.split("x").map(&:to_i) }
   options.on("--spp N", Integer, "Samples per pixel, #{spp} by default") { |value| spp = value }
-  options.on("--workers N", Integer, "Render processes, #{workers} by default") { |value| workers = value }
+  options.on("--workers N", Integer, "Render processes; one for each processor by default, and 1 in preview") { |value| workers = value }
   options.on("--seed N", Integer, "Random seed, #{seed} by default") { |value| seed = value }
   options.on("--max-depth N", Integer, "Bounces per path, #{max_depth} by default") { |value| max_depth = value }
   options.on("--clamp LIGHT", Float, "Limit of indirect lamp light, against bright specks; try 2") { |value| clamp = value }
@@ -39,6 +40,7 @@ rescue OptionParser::ParseError => error
 end
 command = ARGV.shift
 path = ARGV.shift
+workers ||= command == "render" ? Etc.nprocessors : 1
 abort parser.help unless %w[render bench codegen preview].include?(command)
 abort "caustics: scene file is required" unless path
 included = File.expand_path("../#{path}", __dir__)
