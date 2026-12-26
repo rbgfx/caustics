@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Draw cones, lampshades, and vases: `cylinder` takes another radius for its second end with `to_radius:`. Every engine supports it.
 - Explain that `material:` needs a material when it gets a color, as soon as the scene is built.
 - Name the valid values when an option has an unknown one.
 

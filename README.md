@@ -201,7 +201,7 @@ scene.sphere center: [0, 1, 0], radius: 1, wrap: true, rotation: [0, -140, 0],
 | `triangle a:, b:, c:` | `dielectric(1.5, tint: color)`, by refractive index | `image_texture("file.png")` |
 | `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
 | `box center:, size:, rotation: [0, 0, 0]`, turned by degrees | | |
-| `cylinder from:, to:, radius:`, by the centers of its ends | | |
+| `cylinder from:, to:, radius:`, by the centers of its ends; `to_radius: 0` for a cone | | |
 
 Leave a gap of 0.002 or more between glass and the floor below it. If both have a side at
 the same height, rounding decides which one the light meets, and the engines differ.

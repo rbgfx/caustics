@@ -245,6 +245,23 @@ RSpec.describe Caustics do
     end
   end
 
+  it "narrows a cylinder toward one end, down to the tip of a cone" do
+    [[1.0, 0.0], [0, 1], [1.5, 0.5]].each do |radius, to_radius|
+      scene = Caustics::Scene.new
+      scene.cylinder(from: [0, 0, 0], to: [0, 2, 0], radius: radius, to_radius: to_radius, material: scene.lambertian)
+      center = Caustics::Vec3.new(0, 1, 0)
+      volume = scene.objects.sum { |side| (side.a - center).dot((side.b - center).cross(side.c - center)) / 6 }
+      expected = Math::PI * 2 / 3 * (radius**2 + radius * to_radius + to_radius**2)
+      expect(volume).to be_within(expected * 0.002).of(expected)
+
+      hit = scene.hit(Caustics::Ray.new(Caustics::Vec3.new(9, 1, 0), Caustics::Vec3.new(-1, 0, 0)), 0.001, 99)
+      expect(hit.point.x).to be_within(0.002).of((radius + to_radius) / 2.0)
+      side = Caustics::Vec3.new(to_radius - radius, 2, 0).normalize
+      expect([hit.normal.length, hit.normal.dot(side), hit.normal.z]).to match([be_within(1e-9).of(1), be_within(0.002).of(0), be_within(0.06).of(0)])
+      expect(hit.normal.x).to be > 0.8
+    end
+  end
+
   it "puts an image on each side of a box and around a cylinder" do
     image = Tessel::Image.new(2, 2, fill: "#00ff00")
     image[0, 0] = [255, 0, 0, 255]
@@ -269,6 +286,7 @@ RSpec.describe Caustics do
     expect { scene.box(center: [0, 0, 0], size: [1, 0, 1], material: scene.lambertian) }.to raise_error(ArgumentError, /size/)
     expect { scene.cylinder(from: [0, 0, 0], to: [0, 0, 0], radius: 1, material: scene.lambertian) }.to raise_error(ArgumentError, /ends/)
     expect { scene.cylinder(from: [0, 0, 0], to: [0, 1, 0], radius: 0, material: scene.lambertian) }.to raise_error(ArgumentError, /radius/)
+    expect { scene.cylinder(from: [0, 0, 0], to: [0, 1, 0], radius: 1, to_radius: -1, material: scene.lambertian) }.to raise_error(ArgumentError, /radius/)
   end
 
   it "hits planes, triangles, and quads" do
