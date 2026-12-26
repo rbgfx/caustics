@@ -259,7 +259,9 @@ these parts takes up to about a second.
 
 A lamp lights diffuse surfaces directly, so 16 samples per pixel already give a clear
 image. The light that a lamp sends through glass or over a mirror needs many more, and
-leaves bright specks until then. `aperture` blurs everything that is not
+leaves bright specks until then. A lamp shines to both sides, so put one below a ceiling
+close to it, with a gap of about 0.005. In a wider gap it lights a bright rim on the ceiling,
+which adds specks to the whole room. `aperture` blurs everything that is not
 `focus_distance` away from the camera.
 
 Pass `clamp:`, or `--clamp` on the command line, to limit the brightness of the specks:
