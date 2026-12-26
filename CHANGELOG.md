@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.8.0] - 2026-12-26
 
 - Make the whole image brighter or darker with `camera exposure:`. Every engine supports it.
 - Render scenes with quads about 25% faster in the Ruby engine, such as `scenes/cornell.rb`. The images are the same.
