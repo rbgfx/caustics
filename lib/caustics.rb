@@ -323,6 +323,10 @@ module Caustics
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
       @normal = (b - a).cross(c - a).normalize
+      # The first corner and the two edges from it, which every ray needs.
+      @ax, @ay, @az = a.to_a
+      @e1x, @e1y, @e1z = (b - a).to_a
+      @e2x, @e2y, @e2z = (c - a).to_a
     end
 
     def self.collinear?(a, b, c)
@@ -334,15 +338,14 @@ module Caustics
     def hit(ray, minimum, maximum)
       origin, direction = ray.origin, ray.direction
       dx, dy, dz = direction.x, direction.y, direction.z
-      ax, ay, az = @a.x, @a.y, @a.z
-      e1x, e1y, e1z = @b.x - ax, @b.y - ay, @b.z - az
-      e2x, e2y, e2z = @c.x - ax, @c.y - ay, @c.z - az
+      e1x, e1y, e1z = @e1x, @e1y, @e1z
+      e2x, e2y, e2z = @e2x, @e2y, @e2z
       hx, hy, hz = dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x
       determinant = e1x * hx + e1y * hy + e1z * hz
       return if determinant.abs < Float::EPSILON
 
       inverse = 1.0 / determinant
-      sx, sy, sz = origin.x - ax, origin.y - ay, origin.z - az
+      sx, sy, sz = origin.x - @ax, origin.y - @ay, origin.z - @az
       u = inverse * (sx * hx + sy * hy + sz * hz)
       return unless u >= 0.0 && u <= 1.0
 
@@ -399,9 +402,21 @@ module Caustics
       @material = material
       @triangles = [Triangle.new(a: a, b: b, c: c, material: material),
                     Triangle.new(a: a, b: c, c: d, material: material)]
+      normal = @triangles[0].normal
+      @x, @y, @z = normal.to_a
+      @offset = normal.dot(a)
+      @flat = (normal.dot(d) - @offset).abs <= 1e-9 * (d - a).length
     end
 
     def hit(ray, minimum, maximum)
+      if @flat
+        # A plane that is clearly behind the ray or farther than another hit rules out both triangles.
+        origin, direction = ray.origin, ray.direction
+        slope = direction.x * @x + direction.y * @y + direction.z * @z
+        distance = (@offset - origin.x * @x - origin.y * @y - origin.z * @z) / slope
+        margin = 1e-6 * (1 + distance.abs)
+        return if distance + margin < minimum || distance - margin > maximum
+      end
       first = @triangles[0].hit(ray, minimum, maximum)
       second = @triangles[1].hit(ray, minimum, maximum)
       first && second ? (second.t < first.t ? second : first) : first || second

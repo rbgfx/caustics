@@ -273,6 +273,10 @@ RSpec.describe Caustics do
     expect(plane.hit(ray, 0.001, Float::INFINITY).t).to eq(1.0)
     expect(triangle.hit(ray, 0.001, Float::INFINITY).t).to eq(1.0)
     expect(quad.hit(ray, 0.001, Float::INFINITY).t).to eq(1.0)
+    expect([quad.hit(ray, 0.001, 1.0).t, quad.hit(ray, 0.001, 0.999), quad.hit(ray, 1.001, 2.0)]).to eq([1.0, nil, nil])
+    bent = Caustics::Quad.new(a: Caustics::Vec3.new(-1, -1, 0), b: Caustics::Vec3.new(1, -1, 0), c: Caustics::Vec3.new(1, 1, 0), d: Caustics::Vec3.new(-1, 1, 1), material: material)
+    corner = Caustics::Ray.new(Caustics::Vec3.new(-0.5, 0.5, 1), Caustics::Vec3.new(0, 0, -1))
+    expect(bent.hit(corner, 0.001, 0.9).t).to be_within(1e-9).of(0.5)
   end
 
   it "accepts small triangles and rejects collinear ones at any scale" do
