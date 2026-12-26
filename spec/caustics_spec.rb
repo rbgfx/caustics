@@ -60,6 +60,7 @@ RSpec.describe Caustics do
         [["render", "missing.rb"], /scene file not found: missing\.rb/],
         [["render", scene, "--size", "10"], /--size 10/],
         [["render", scene, "--bogus"], /--bogus/],
+        [["render", scene, "room.png"], /unexpected argument: room\.png; name the output with -o/],
         [["render", scene, "--engine", "gpu"], /unknown engine: gpu/],
         [["render", scene, "--clamp", "0"], /--clamp must be positive/],
         [["codegen", scene, "--clamp", "2"], /--clamp is only valid with render/],
@@ -75,6 +76,12 @@ RSpec.describe Caustics do
         expect(status.exitstatus).to eq(1)
         expect(stderr).to match(/\Acaustics: .*#{message}.*\n\z/)
       end
+    end
+
+    Dir.mktmpdir do |directory|
+      code = File.join(directory, "room.rlsl")
+      expect(run.call("codegen", scene, "-o", code).first).to eq("#{code}\n")
+      expect(File.read(code)).to eq(run.call("codegen", scene).first)
     end
 
     help, _stderr, status = run.call("render", "--help")

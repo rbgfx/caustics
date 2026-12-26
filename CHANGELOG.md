@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Write the code to a file with `caustics codegen SCENE.rb -o FILE`. The option had no effect.
+- Point to `-o` in `caustics render scene.rb image.png`. The name was ignored.
+
 ## [0.9.0] - 2026-12-26
 
 - Use all processors in `caustics render`. It used one without `--workers`.

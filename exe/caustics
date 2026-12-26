@@ -25,7 +25,7 @@ progress_gif = false
 parser = OptionParser.new do |options|
   options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
   options.version = Caustics::VERSION
-  options.on("-o FILE", "Output image, #{output} by default") { |value| output = value; output_explicit = true }
+  options.on("-o FILE", "Output image, #{output} by default; for codegen, a file for the code") { |value| output = value; output_explicit = true }
   options.on("--size WxH", /\A\d+x\d+\z/, "Image size, #{size.join("x")} by default") { |value| size = value.split("x").map(&:to_i) }
   options.on("--spp N", Integer, "Samples per pixel, #{spp} by default") { |value| spp = value }
   options.on("--workers N", Integer, "Render processes; one for each processor by default, and 1 in preview") { |value| workers = value }
@@ -46,6 +46,9 @@ path = ARGV.shift
 workers ||= command == "render" ? Etc.nprocessors : 1
 abort parser.help unless %w[render bench codegen preview].include?(command)
 abort "caustics: scene file is required" unless path
+# Other arguments are left to the scene, which can read ARGV.
+image = ARGV.grep(/\.(png|jpe?g|gif|apng)\z/i).first
+abort "caustics: unexpected argument: #{image}; name the output with -o" if image
 included = File.expand_path("../#{path}", __dir__)
 path = included if !File.file?(path) && path.start_with?("scenes/") && File.file?(included)
 abort "caustics: scene file not found: #{path}" unless File.file?(path)
@@ -125,7 +128,9 @@ begin
       puts format("%s %.3fs %.2fx", name, seconds, seconds / baseline)
     end
   when "codegen"
-    puts Caustics::Engines::ShaderCodegen.generate(scene)
+    code = Caustics::Engines::ShaderCodegen.generate(scene)
+    File.write(output, "#{code}\n") if output_explicit
+    puts output_explicit ? output : code
   when "preview"
     abort "caustics: preview accepts one engine" unless engines.one?
     begin
