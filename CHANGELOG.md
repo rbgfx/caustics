@@ -8,6 +8,7 @@
 - Look straight down or up with `camera`, without `up:`. It raised an error.
 - Explain that `material:` needs a material when it gets a color, as soon as the scene is built.
 - Name the valid values when an option has an unknown one.
+- End without a list of running methods when Ctrl-C stops the command.
 
 ## [0.8.0] - 2026-12-26
 
