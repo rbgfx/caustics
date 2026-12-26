@@ -4,6 +4,7 @@
 
 - Make the whole image brighter or darker with `camera exposure:`. Every engine supports it.
 - Render scenes with quads about 25% faster in the Ruby engine, such as `scenes/cornell.rb`. The images are the same.
+- Turn photos upright in `image_texture`. Photos from a phone lay on their side.
 
 ## [0.7.0] - 2026-12-25
 

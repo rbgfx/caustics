@@ -872,7 +872,9 @@ module Caustics
     def self.from_file(path, scale: 1, tint: Vec3.new(1, 1, 1))
       return HdrTexture.new(image: HdrTexture.read(path), scale: scale, tint: tint) if HdrTexture.file?(path)
 
-      new(image: Tessel.read(path), scale: scale, tint: tint)
+      image = Tessel.read(path)
+      # Phones store many photos sideways.
+      new(image: image.respond_to?(:upright) ? image.upright : image, scale: scale, tint: tint)
     end
 
     def value(point) = pixel(point.x * @scale, point.z * @scale)
