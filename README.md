@@ -60,6 +60,7 @@ Render the included scene:
 ~~~sh
 caustics render scenes/weekend.rb --size 400x225 --spp 16 -o out.png
 caustics render scenes/weekend.rb --size 400x225 --spp 16 --progress-gif -o progress.gif
+caustics render scenes/glass.rb --turntable 48 --spp 64 --engine rlsl_c -o turn.gif
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
 
@@ -67,7 +68,9 @@ The gem includes `scenes/weekend.rb`, `scenes/cornell.rb`, `scenes/glass.rb`, an
 `scenes/shader.rb`. The command finds them from any directory. `preview` opens a window
 and needs the optional [RBGL](https://github.com/rbgfx/rbgl) gem. With `--engine rlsl_c`,
 the picture gets clear much sooner. `--backend terminal` shows the preview in the terminal,
-also over SSH, and needs Termvas and RBGL 1.5.0 or newer.
+also over SSH, and needs Termvas and RBGL 1.5.0 or newer. The arrow keys turn the camera
+around its target. When you close the window, the command prints the last place of the
+camera, to copy into the scene.
 
 `caustics --help` lists every option. `render` uses all processors, and `--workers 1` only one. In a terminal, `render` shows the progress
 and the remaining time of the Ruby engine.
@@ -75,7 +78,10 @@ and the remaining time of the Ruby engine.
 `-o -` writes a PNG to the standard output. `caustics render scenes/glass.rb -o - | termvas view -`
 shows it in the terminal with [Termvas](https://github.com/rbgfx/termvas).
 
-`--progress-gif` writes a cumulative frame after every sample. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use it.
+`--progress-gif` writes a cumulative frame after every sample. `--turntable 48` lets the camera go around its target once, in 48 frames and four seconds. Install the optional [Flipbook](https://github.com/rbgfx/flipbook) gem to use them.
+
+In Ruby, `scene.camera.around(30)` returns a camera that has gone around the target by 30
+degrees, and `raised(10)` one that is 10 degrees higher. Assign it with `scene.camera =`.
 
 Use the Ruby API directly:
 

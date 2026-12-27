@@ -573,7 +573,25 @@ module Caustics
       @focus_distance = focus_distance
       @exposure = exposure
       @right, @up, @forward = right, right.cross(forward), forward
+      @target = vec(to)
       frame(aspect)
+    end
+
+    # Returns a camera that has gone around the target by an angle in degrees, counterclockwise seen from the tip of the axis.
+    def around(degrees, axis: [0, 1, 0])
+      axis = vec(axis).normalize
+      raise ArgumentError, "camera axis must not be zero" if axis.near_zero?
+
+      angle = Float(degrees) * Math::PI / 180
+      cos, sin = Math.cos(angle), Math.sin(angle)
+      turn = ->(vector) { vector * cos + axis.cross(vector) * sin + axis * (axis.dot(vector) * (1 - cos)) }
+      dup.tap { |camera| camera.place(@target + turn.call(@origin - @target), *[@right, @up, @forward].map(&turn)) }
+    end
+
+    # Returns a camera that has gone up around the target by an angle in degrees, but not over it.
+    def raised(degrees)
+      height = Math.asin((-@forward.y).clamp(-1, 1)) * 180 / Math::PI
+      around(height - (height + degrees).clamp([-89, height].min, [89, height].max), axis: @right)
     end
 
     def for_size(width, height)
@@ -601,7 +619,13 @@ module Caustics
 
     protected
 
+    def place(origin, right, up, forward)
+      @origin, @right, @up, @forward = origin, right, up, forward
+      frame(@aspect)
+    end
+
     def frame(aspect)
+      @aspect = aspect
       viewport_width = aspect * @viewport_height
       @horizontal = @right * (@focus_distance * viewport_width)
       @vertical = @up * (@focus_distance * @viewport_height)
@@ -1473,8 +1497,10 @@ module Caustics
 
       # Returns the lines of the constants, the fragment that reads them, and the images that it
       # reads from the uniforms image_0, image_1, and so on. A target copies constants inside of
-      # a fragment for every pixel.
-      def sources(scene, max_objects: 500, camera: scene.camera, clamp: nil)
+      # a fragment for every pixel. With `moving`, the fragment reads the camera from the uniforms of
+      # camera_uniforms, so that a picture from another side needs no new shader.
+      def sources(scene, max_objects: 500, camera: scene.camera, clamp: nil, moving: false)
+        view = camera_uniforms(camera).to_h { |name, value| [name, moving ? "uniforms.#{name}" : vector(value)] }
         objects = scene.objects.flat_map { |object| object.is_a?(Quad) ? object.triangles : [object] }
         objects.each { |object| check(object) }
         triangles, shapes = objects.partition { |object| object.is_a?(Triangle) }
@@ -1512,7 +1538,7 @@ module Caustics
 
         lines = [
           "|frag_coord, resolution, uniforms|",
-          "origin = #{vector(camera.origin)}",
+          "origin = #{view[:view_origin]}",
           "sample = 0",
           "radiance = vec3(0.0, 0.0, 0.0)",
           "while sample < uniforms.spp",
@@ -1523,8 +1549,8 @@ module Caustics
           *random("  ", "jitter_y", 1),
           "  sample_u = (frag_coord.x + jitter_x) / resolution.x",
           "  sample_v = (frag_coord.y + jitter_y) / resolution.y",
-          *lens(camera),
-          "  ray_direction = #{vector(camera.lower_left)} + #{vector(camera.horizontal)} * sample_u + #{vector(camera.vertical)} * sample_v - ray_origin",
+          *lens(camera, view),
+          "  ray_direction = #{view[:view_corner]} + #{view[:view_across]} * sample_u + #{view[:view_upward]} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
           "  nearest = 0.001",
           *(["  scatter_density = -1.0", "  aiming = false", "  lamp_limit = 0.0", "  lamp_light = vec3(0.0, 0.0, 0.0)", "  scattered = vec3(0.0, 0.0, 0.0)"] if lamps),
@@ -1873,7 +1899,8 @@ module Caustics
       def mesh(triangles, camera, properties, images, wrapped, aims)
         tree = BvhNode.new(triangles)
         triangles = tree.objects.compact
-        margin = [*tree.bounds.first(6), *camera.origin.to_a].map(&:abs).max * 1e-6
+        # A power of two stays the same for most steps of the camera.
+        margin = 2.0**Math.log2([*tree.bounds.first(6), *camera.origin.to_a].map(&:abs).max).ceil * 1e-6
         numbers = triangles.each_with_index.to_h
         nodes = tree.objects.each_with_index.map do |triangle, node|
           next [-1 - numbers[triangle], triangle.a, triangle.normal] if triangle
@@ -2222,7 +2249,12 @@ module Caustics
       end
       private_class_method :scatter_direction
 
-      def lens(camera)
+      def camera_uniforms(camera)
+        view = { view_origin: camera.origin, view_corner: camera.lower_left, view_across: camera.horizontal, view_upward: camera.vertical }
+        camera.lens_radius.zero? ? view : view.merge(lens_right: camera.right, lens_up: camera.up)
+      end
+
+      def lens(camera, view)
         return ["  ray_origin = origin"] if camera.lens_radius.zero?
 
         [
@@ -2230,7 +2262,7 @@ module Caustics
           *random("  ", "lens_area", 5),
           "  lens_angle = lens_turn * #{float(2 * Math::PI)}",
           "  lens_offset = sqrt(lens_area) * #{float(camera.lens_radius)}",
-          "  ray_origin = origin + #{vector(camera.right)} * (cos(lens_angle) * lens_offset) + #{vector(camera.up)} * (sin(lens_angle) * lens_offset)"
+          "  ray_origin = origin + #{view[:lens_right]} * (cos(lens_angle) * lens_offset) + #{view[:lens_up]} * (sin(lens_angle) * lens_offset)"
         ]
       end
       private_class_method :lens
@@ -2260,14 +2292,16 @@ module Caustics
           raise UnsupportedError, "RLSL is required for the :rlsl_c engine: #{error.message}"
         end
 
-        constants, fragment, images = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+        camera = scene.camera.for_size(width, height)
+        view = ShaderCodegen.camera_uniforms(camera)
+        constants, fragment, images = ShaderCodegen.sources(scene, camera: camera, clamp: clamp, moving: true)
         if (images.any? || fragment.include?("NOISE_")) && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
           raise UnsupportedError, "the :rlsl_c engine requires RLSL 1.1.0 or newer for image and noise textures"
         end
 
         images = ShaderCodegen.image_uniforms(images)
         pixels = "\0".b * (width * height * 4)
-        shader(constants, fragment, images.keys).render(pixels, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **images)
+        shader(constants, fragment, view.keys, images.keys).render(pixels, width, height, spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **view.transform_values(&:to_a), **images)
         Tessel::Image.from_rgba(width, height, pixels)
       end
 
@@ -2276,9 +2310,9 @@ module Caustics
         last_source, last_shader = @last
         return last_shader if last_source == source
 
-        constants, fragment, images = source
+        constants, fragment, view, images = source
         builder = RLSL::ShaderBuilder.new(:caustics_scene)
-        builder.uniforms { int :spp; int :max_depth; int :seed; images.each { |name| sampler2D name } }
+        builder.uniforms { int :spp; int :max_depth; int :seed; view.each { |name| vec3 name }; images.each { |name| sampler2D name } }
         builder.helpers_source(constants.join("\n")) if constants.any?
         # RLSL drops the fraction of a color level, which made images a little darker than those of the Ruby engine.
         # It also writes blue first, while images start with red.
@@ -2300,7 +2334,9 @@ module Caustics
           require "rlsl"
           raise UnsupportedError, "the :metal engine requires Metaco 0.3.0 or newer" unless Metaco.respond_to?(:read_pixels)
 
-          constants, fragment, images = ShaderCodegen.sources(scene, camera: scene.camera.for_size(width, height), clamp: clamp)
+          camera = scene.camera.for_size(width, height)
+          view = ShaderCodegen.camera_uniforms(camera)
+          constants, fragment, images = ShaderCodegen.sources(scene, camera: camera, clamp: clamp, moving: true)
           if [constants, images].any?(&:any?) && Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
             raise UnsupportedError, "the :metal engine requires RLSL 1.1.0 or newer for meshes and textures"
           end
@@ -2318,7 +2354,7 @@ module Caustics
 
           images = ShaderCodegen.image_uniforms(images)
           textures = images.transform_values { |image| Metaco.texture_create(handle, image.width, image.height, image.bytes) }
-          shader(constants, fragment, images.keys).render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS }, textures: textures)
+          shader(constants, fragment, view.keys, images.keys).render_metal(handle, width, height, { spp: spp, max_depth: max_depth, seed: seed % ShaderCodegen::SEEDS, **view.transform_values(&:to_a) }, textures: textures)
           Tessel::Image.from_rgba(width, height, Metaco.read_pixels(handle, source: :compute))
         rescue LoadError => error
           raise UnsupportedError, "Metaco and RLSL are required for the :metal engine: #{error.message}"
@@ -2332,9 +2368,9 @@ module Caustics
         last_source, last_shader = @last
         return last_shader if last_source == source
 
-        constants, fragment, images = source
+        constants, fragment, view, images = source
         builder = RLSL::ShaderBuilder.new(:caustics_metal_scene)
-        builder.uniforms { int :spp; int :max_depth; int :seed; images.each { |name| sampler2D name } }
+        builder.uniforms { int :spp; int :max_depth; int :seed; view.each { |name| vec3 name }; images.each { |name| sampler2D name } }
         builder.helpers_source(constants.join("\n")) if constants.any?
         builder.fragment_source(fragment)
         builder.build_metal_shader.tap { |shader| @last = [source, shader] }
@@ -2345,6 +2381,7 @@ module Caustics
 
   module_function
 
+  # The arrow keys turn the camera of the scene, which keeps the last view.
   def preview(scene, width:, height:, spp: 16, max_depth: 8, seed: 42, backend: :auto, output: nil, engine: :ruby, workers: 1)
     require "rbgl"
     spp = Integer(spp)
@@ -2369,6 +2406,10 @@ module Caustics
           spp = [spp - 1, 1].max
         elsif %w[s S].include?(character)
           image.write(output) if output
+        elsif event[:type] == :key_press && %i[left right up down].include?(key)
+          camera = scene.camera
+          scene.camera = { left: -> { camera.around(-10) }, right: -> { camera.around(10) }, up: -> { camera.raised(10) }, down: -> { camera.raised(-10) } }.fetch(key).call
+          accumulator = Accumulator.new(width, height)
         end
       end
       break if window.should_close?

@@ -1330,6 +1330,75 @@ RSpec.describe Caustics do
     expect(shown.map(&:bytesize)).to eq([48] * 3)
   end
 
+  it "turns the camera around its target" do
+    camera = Caustics::Camera.new(from: [1, 3, 6], to: [1, 2, 3], fov: 50, aspect: 2, aperture: 0.2, focus_distance: 4, exposure: 2)
+    places = ->(turned) { %i[origin horizontal vertical lower_left right up lens_radius exposure].flat_map { |name| [*turned.public_send(name)].flat_map { |value| value.respond_to?(:to_a) ? value.to_a : value } } }
+    same = ->(from) { Caustics::Camera.new(from: from, to: [1, 2, 3], fov: 50, aspect: 2, aperture: 0.2, focus_distance: 4, exposure: 2) }
+    places.call(camera.around(90)).zip(places.call(same.call([4, 3, 3]))).each { |value, expected| expect(value).to be_within(1e-9).of(expected) }
+    places.call(camera.around(360)).zip(places.call(camera)).each { |value, expected| expect(value).to be_within(1e-9).of(expected) }
+
+    distance = Math.sqrt(10)
+    higher = Math.atan2(1, 3) + 20 * Math::PI / 180
+    expected = same.call([1, 2 + distance * Math.sin(higher), 3 + distance * Math.cos(higher)])
+    places.call(camera.raised(20)).zip(places.call(expected)).each { |value, other| expect(value).to be_within(1e-9).of(other) }
+    expect(camera.raised(500).origin.z).to be_between(3, 3.1)
+    expect(camera.raised(-500).origin.y).to be < -1.1
+    expect { camera.around(10, axis: [0, 0, 0]) }.to raise_error(ArgumentError, "camera axis must not be zero")
+  end
+
+  it "draws another view with the same shader" do
+    require "rlsl"
+    scene = Caustics::Scene.build do
+      camera from: [2, 1, 4], to: [0, 0, 0], fov: 40, aperture: 0.1, focus_distance: 4
+      sphere center: [0, 0, 0], radius: 1, material: lambertian(checker([1, 0, 0], [0, 0, 1]))
+    end
+    camera = scene.camera
+    draw = -> { Caustics.render(scene, width: 24, height: 16, spp: 8, engine: :rlsl_c).bytes }
+    first = draw.call
+    allow(RLSL::ShaderBuilder).to receive(:new).and_call_original
+    scene.camera = camera.around(120)
+    expect(draw.call).not_to eq(first)
+    scene.camera = camera
+    expect(draw.call).to eq(first)
+    expect(RLSL::ShaderBuilder).not_to have_received(:new)
+  end
+
+  it "turns the camera with the arrow keys of a preview" do
+    window = Object.new
+    shown = 0
+    keys = [[], [:left], %i[up up], []]
+    window.define_singleton_method(:should_close?) { shown == 4 }
+    window.define_singleton_method(:poll_events_raw) { keys.shift.map { |key| { type: :key_press, key: key } } }
+    window.define_singleton_method(:set_pixels) { |_| shown += 1 }
+    window.define_singleton_method(:close) {}
+    stub_const("RBGL::GUI::Window", Class.new { define_singleton_method(:new) { |**| window } })
+    allow(described_class).to receive(:require).with("rbgl")
+    scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian([1, 1, 1]) }
+    expected = scene.camera.around(-10).raised(20).origin.to_a
+
+    # Each turn starts again with one sample, so the limit of two samples is not reached.
+    described_class.preview(scene, width: 4, height: 3, spp: 2)
+    scene.camera.origin.to_a.zip(expected).each { |value, other| expect(value).to be_within(1e-9).of(other) }
+  end
+
+  it "goes around the scene in the frames of an animation" do
+    root = File.expand_path("..", __dir__)
+    run = ->(*arguments) { Open3.capture3(ENV.to_h, RbConfig.ruby, "exe/caustics", "render", "scenes/weekend.rb", "--size", "12x8", "--spp", "1", *arguments, chdir: root) }
+    Dir.mktmpdir do |directory|
+      %w[gif apng].each do |format|
+        output = File.join(directory, "turn.#{format}")
+        stdout, stderr, status = run.call("--turntable", "4", "-o", output)
+        expect([stdout, stderr, status.success?]).to eq(["#{output}\n", "", true])
+      end
+      frames = Flipbook.read(File.join(directory, "turn.gif"))
+      expect([frames.length, frames.map(&:bytes).uniq.length]).to eq([4, 4])
+      expect(File.binread(File.join(directory, "turn.apng"))).to include("acTL\x00\x00\x00\x04".b)
+    end
+    expect(run.call("--turntable", "1")[1]).to eq("caustics: --turntable needs at least 2 frames\n")
+    expect(run.call("--turntable", "4", "-o", "a.jpg")[1]).to eq("caustics: --turntable output must end in .gif, .apng, or .png\n")
+    expect(run.call("--turntable", "4", "--progress-gif")[1]).to eq("caustics: --turntable does not work with --progress-gif\n")
+  end
+
   it "reflects white light from the coat of a glossy surface, and more of it at a flat angle" do
     floor = Caustics::Scene.build { plane point: [0, 0, 0], normal: [0, 0, 1], material: glossy([0.8, 0, 0]) }.objects.first
     green = lambda do |direction|

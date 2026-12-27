@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Let the camera go around the scene with `caustics render scene.rb --turntable 48 -o turn.gif`, and turn it with the arrow keys in `caustics preview`. `Camera#around` and `Camera#raised` do the same in Ruby.
+- Draw a scene from another side with the `:rlsl_c` and `:metal` engines without compiling again.
 - Add the material `glossy(color, fuzz: 0)` for plastic, varnish, and porcelain. It has a color and reflects lamps and other objects, most of all at a flat angle. Every engine supports it.
 - Get less noise from the `:rlsl_c` and `:metal` engines. They need about a third of the samples for the same picture in scenes that the sky lights, and slightly fewer in rooms with lamps.
 - Point to `--engine rlsl_c` after `caustics render` took more than 10 seconds in a terminal.

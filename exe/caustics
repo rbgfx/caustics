@@ -23,6 +23,7 @@ engines = [:ruby]
 clamp = nil
 denoise = false
 progress_gif = false
+turntable = nil
 parser = OptionParser.new do |options|
   options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
   options.version = Caustics::VERSION
@@ -37,6 +38,7 @@ parser = OptionParser.new do |options|
   options.on("--engine NAME", "ruby, rlsl_c or metal; bench accepts a comma separated list") { |value| engines = value.split(",").map { |name| name.to_sym } }
   options.on("--backend NAME", "auto, cocoa, x11, wayland or terminal; preview only") { |value| backend = value.to_sym }
   options.on("--progress-gif", "Write a cumulative frame after every sample") { progress_gif = true }
+  options.on("--turntable N", Integer, "Go around the scene once in N frames of a .gif or .apng file") { |value| turntable = value }
 end
 begin
   parser.parse!(ARGV)
@@ -65,11 +67,18 @@ if denoise
 end
 abort "caustics: unknown engine: #{engines.join(",")}" unless engines.any? && (engines - %i[ruby rlsl_c metal]).empty?
 abort "caustics: --progress-gif is only valid with render" if progress_gif && command != "render"
+if turntable
+  abort "caustics: --turntable is only valid with render" if command != "render"
+  abort "caustics: --turntable needs at least 2 frames" if turntable < 2
+  abort "caustics: --turntable does not work with --progress-gif" if progress_gif
+end
 if %w[render preview].include?(command)
-  output = "out.gif" if progress_gif && !output_explicit
+  output = "out.gif" if (progress_gif || turntable) && !output_explicit
   abort "caustics: output directory not found: #{File.dirname(output)}" unless File.directory?(File.dirname(output))
   if progress_gif
     abort "caustics: --progress-gif output must end in .gif" unless File.extname(output).downcase == ".gif"
+  elsif turntable
+    abort "caustics: --turntable output must end in .gif, .apng, or .png" unless %w[.gif .apng .png].include?(File.extname(output).downcase)
   elsif command == "preview" || output != "-"
     begin
       Dir.mktmpdir { |directory| Tessel::Image.new(1, 1).write(File.join(directory, "probe#{File.extname(output)}")) }
@@ -102,12 +111,27 @@ begin
   case command
   when "render"
     abort "caustics: render accepts one engine" unless engines.one?
-    if progress_gif
+    if progress_gif || turntable
       begin
         require "flipbook"
       rescue LoadError
-        abort "caustics: --progress-gif requires the optional flipbook gem"
+        abort "caustics: #{progress_gif ? "--progress-gif" : "--turntable"} requires the optional flipbook gem"
       end
+    end
+    if turntable
+      camera = scene.camera
+      format = File.extname(output).downcase == ".gif" ? Flipbook::GIF : Flipbook::APNG
+      format::Writer.open(output, width: size[0], height: size[1], loop: true) do |writer|
+        turntable.times do |frame|
+          scene.camera = camera.around(360.0 * frame / turntable)
+          image = Caustics.render(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth,
+                                  workers: workers, seed: seed, engine: engines.first, clamp: clamp, denoise: denoise)
+          # One turn takes four seconds.
+          writer.add(image, delay: Rational(4, turntable))
+          progress&.call(frame + 1, turntable)
+        end
+      end
+    elsif progress_gif
       accumulator = Caustics::Accumulator.new(size[0], size[1])
       Flipbook::GIF::Writer.open(output, width: size[0], height: size[1], loop: true, palette: :per_frame) do |writer|
         spp.times do
@@ -144,9 +168,11 @@ begin
     rescue LoadError
       abort "caustics: preview requires the optional rbgl gem"
     end
+    camera = scene.camera
     begin
       Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output,
                               engine: engines.first, workers: workers, backend: backend)
+      puts "camera from: [#{scene.camera.origin.to_a.map { |value| value.round(3) }.join(", ")}]" unless scene.camera.equal?(camera)
     rescue RBGL::GUI::BackendUnavailable, RBGL::GUI::BackendSelectionError => error
       abort "caustics: #{error.message}"
     end

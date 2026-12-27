@@ -66,6 +66,9 @@ module Caustics
   class Camera
     attr_reader exposure: Numeric
     def initialize: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> void
+    attr_reader origin: Vec3
+    def around: (Numeric degrees, ?axis: vector) -> Camera
+    def raised: (Numeric degrees) -> Camera
   end
 
   class Scene
