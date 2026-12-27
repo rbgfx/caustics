@@ -1,4 +1,105 @@
 module Caustics
   VERSION: String
-  # See the writing guide of rbs: https://github.com/ruby/rbs#guides
+
+  type vector = [Numeric, Numeric, Numeric] | Array[Numeric] | Vec3 | _Vector
+  # A color, or a texture that gives a color for each point.
+  type paint = vector | _Texture | Texture | ImageTexture | NoiseTexture
+  type engine = :ruby | :rlsl_c | :metal
+
+  # Vectors of other gems, such as Larb and Riggle.
+  interface _Vector
+    def x: () -> Numeric
+    def y: () -> Numeric
+    def z: () -> Numeric
+  end
+
+  # Any object with this method is a texture.
+  interface _Texture
+    def value: (Vec3 point) -> Vec3
+  end
+
+  class Error < StandardError
+  end
+
+  class UnsupportedError < ArgumentError
+  end
+
+  def self.render: (Scene scene, width: Integer, height: Integer, ?spp: Integer, ?max_depth: Integer, ?engine: engine | String, ?workers: Integer, ?seed: Integer, ?clamp: Numeric?, ?denoise: bool, ?progress: untyped) -> Tessel::Image
+  def self.preview: (Scene scene, width: Integer, height: Integer, ?spp: Integer, ?max_depth: Integer, ?seed: Integer, ?backend: untyped, ?output: path?, ?engine: engine | String, ?workers: Integer) -> untyped
+  def self.benchmark: (Scene scene, ?engines: Array[Symbol], ?width: Integer, ?height: Integer, ?spp: Integer, ?max_depth: Integer) -> Hash[Symbol, untyped]
+
+  class Vec3
+    attr_accessor x: Numeric
+    attr_accessor y: Numeric
+    attr_accessor z: Numeric
+    def initialize: (?Numeric x, ?Numeric y, ?Numeric z) -> void
+    def +: (_Vector other) -> Vec3
+    def -: (_Vector other) -> Vec3
+    def -@: () -> Vec3
+    def *: (Numeric | Vec3 other) -> Vec3
+    def /: (Numeric other) -> Vec3
+    def dot: (_Vector other) -> Numeric
+    def cross: (_Vector other) -> Vec3
+    def length: () -> Float
+    def normalize: () -> Vec3
+    def to_a: () -> [Numeric, Numeric, Numeric]
+  end
+
+  class Material
+    attr_reader color: untyped
+    attr_reader emission: untyped
+    attr_reader fuzz: Numeric
+    attr_reader index: Numeric
+    attr_reader kind: Symbol
+  end
+
+  class Texture
+  end
+
+  class ImageTexture
+    attr_reader image: Tessel::Image
+  end
+
+  class NoiseTexture
+  end
+
+  class Camera
+    attr_reader exposure: Numeric
+    def initialize: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> void
+  end
+
+  class Scene
+    attr_reader objects: Array[untyped]
+    attr_accessor sky: untyped
+
+    # The block runs in the new scene, so it calls the methods below without a receiver.
+    def self.build: () { (?) [self: Scene] -> untyped } -> Scene
+
+    # Sets the camera, or returns it.
+    def camera: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> Camera
+    def background: (?sky: untyped) -> untyped
+
+    def sphere: (center: vector, radius: Numeric, material: Material, ?wrap: bool, ?rotation: vector) -> untyped
+    def plane: (point: vector, normal: vector, material: Material) -> untyped
+    def triangle: (a: vector, b: vector, c: vector, material: Material) -> untyped
+    def quad: (a: vector, b: vector, c: vector, d: vector, material: Material) -> untyped
+    def box: (center: vector, size: Numeric | vector, material: Material, ?rotation: vector) -> untyped
+    def cylinder: (from: vector, to: vector, radius: Numeric, material: Material, ?to_radius: Numeric) -> untyped
+    def mesh: (positions: Array[vector], indices: Array[Integer], material: Material, ?normals: untyped, ?uvs: untyped, ?colors: untyped, ?opacity: untyped) -> untyped
+    # Takes the path of a model or a scene of Riggle.
+    def model: (untyped source, ?material: Material?, ?position: vector, ?rotation: vector, ?scale: Numeric) -> untyped
+
+    def lambertian: (?paint color) -> Material
+    def metal: (?paint color, ?fuzz: Numeric) -> Material
+    def dielectric: (?Numeric index, ?tint: vector) -> Material
+    def diffuse_light: (paint color) -> Material
+    def checker: (vector first, vector second, ?scale: Numeric) -> Texture
+    def image_texture: (path | Tessel::Image source, ?scale: Numeric, ?tint: vector) -> ImageTexture
+    def noise_texture: (?scale: Numeric, ?seed: Integer) -> NoiseTexture
+  end
+end
+
+module Tessel
+  class Image
+  end
 end
