@@ -19,7 +19,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
 - OBJ and glTF models with their materials, through optional Riggle.
-- Lambertian, metal, dielectric, emission, checker, image, and Perlin textures.
+- Lambertian, metal, glossy, dielectric, emission, checker, image, and Perlin textures.
 - A panorama as background and light, also in HDR (`.hdr`).
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - A denoiser for images with few samples.
@@ -197,13 +197,13 @@ scene.sphere center: [0, 1, 0], radius: 1, wrap: true, rotation: [0, -140, 0],
 
 ### Shapes, materials, and light
 
-| Shapes | Materials | Textures for `lambertian`, `metal`, and `diffuse_light` |
+| Shapes | Materials | Textures for `lambertian`, `metal`, `glossy`, and `diffuse_light` |
 | --- | --- | --- |
 | `sphere center:, radius:, wrap: false` | `lambertian(color)` | `checker(color, color, scale: 1)` |
 | `plane point:, normal:` | `metal(color, fuzz: 0)` | `noise_texture(scale: 1)` |
-| `triangle a:, b:, c:` | `dielectric(1.5, tint: color)`, by refractive index | `image_texture("file.png")` |
-| `quad a:, b:, c:, d:`, by corners in order | `diffuse_light(color)`, a lamp | |
-| `box center:, size:, rotation: [0, 0, 0]`, turned by degrees | | |
+| `triangle a:, b:, c:` | `glossy(color, fuzz: 0)`, such as plastic, varnish, or porcelain | `image_texture("file.png")` |
+| `quad a:, b:, c:, d:`, by corners in order | `dielectric(1.5, tint: color)`, by refractive index | |
+| `box center:, size:, rotation: [0, 0, 0]`, turned by degrees | `diffuse_light(color)`, a lamp | |
 | `cylinder from:, to:, radius:`, by the centers of its ends; `to_radius: 0` for a cone | | |
 
 Leave a gap of 0.002 or more between glass and the floor below it. If both have a side at

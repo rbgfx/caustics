@@ -966,7 +966,14 @@ RSpec.describe Caustics do
       sphere center: [-1.1, -1.1, 0], radius: 0.9, material: lambertian(picture)
       mesh positions: [[0.2, -2, 0.3], [2, -2, 0.3], [1.1, -0.2, 0.3]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3, material: lambertian(picture)
     end
-    scenes.push(patterns, images, outside, globes) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+    coats = Caustics::Scene.build do
+      camera from: [0, 0, 4], to: [0, 0, 0], fov: 40
+      sphere center: [-0.7, 0.7, 0], radius: 0.65, material: glossy([0.8, 0.1, 0.1])
+      sphere center: [0.7, 0.7, 0], radius: 0.65, material: glossy(checker([0.9, 0.9, 0.9], [0.1, 0.5, 0.2], scale: 2), fuzz: 0.3)
+      mesh positions: [[-1.4, -1.4, 0], [1.4, -1.4, 0], [0, 0, 0]], indices: [0, 1, 2], colors: [[0, 0, 1]] * 3, material: glossy([1, 1, 1])
+      sphere center: [0, 3, 3], radius: 1, material: diffuse_light([5, 5, 5])
+    end
+    scenes.push(patterns, images, outside, globes, coats) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
     scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|
@@ -1320,6 +1327,19 @@ RSpec.describe Caustics do
 
     expect(described_class).to have_received(:render).with(scene, hash_including(engine: :rlsl_c, workers: 2, spp: 1)).exactly(3).times
     expect(shown.map(&:bytesize)).to eq([48] * 3)
+  end
+
+  it "reflects white light from the coat of a glossy surface, and more of it at a flat angle" do
+    floor = Caustics::Scene.build { plane point: [0, 0, 0], normal: [0, 0, 1], material: glossy([0.8, 0, 0]) }.objects.first
+    green = lambda do |direction|
+      ray = Caustics::Ray.new(Caustics::Vec3.new(0, 0, 1), Caustics::Vec3.new(*direction))
+      hit = floor.hit(ray, 0.001, 100)
+      rng = Caustics::Rng.new(1)
+      Array.new(4000) { floor.material.scatter(ray, hit, rng).last.y }.sum / 4000
+    end
+
+    expect(green.call([0, 0, -1])).to be_within(0.015).of(0.04)
+    expect(green.call([1, 0, -0.1])).to be_within(0.03).of(0.6)
   end
 
   it "gives a scene the same light at any size with the :rlsl_c engine" do

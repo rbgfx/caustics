@@ -91,6 +91,7 @@ module Caustics
 
     def lambertian: (?paint color) -> Material
     def metal: (?paint color, ?fuzz: Numeric) -> Material
+    def glossy: (?paint color, ?fuzz: Numeric) -> Material
     def dielectric: (?Numeric index, ?tint: vector) -> Material
     def diffuse_light: (paint color) -> Material
     def checker: (vector first, vector second, ?scale: Numeric) -> Texture

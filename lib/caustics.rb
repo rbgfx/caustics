@@ -474,9 +474,46 @@ module Caustics
     def read(texture, hit) = hit.uv && texture.respond_to?(:value_at) ? texture.value_at(*hit.uv) : texture.value(hit.point)
   end
 
+  # A material that acts as one plain material for some rays and as another for the rest.
+  module Mixed
+    def scatter(ray, hit, rng) = pick(hit, rng, ray).scatter(ray, hit, rng)
+  end
+
+  # Plastic, varnish, or porcelain: a color below a clear coat. The coat reflects white light, and the more of it the
+  # flatter the ray is.
+  class Glossy < Material
+    include Mixed
+
+    # What glass with a refractive index of 1.5 reflects from straight above.
+    REFLECTANCE = 0.04
+
+    class Coat < Material
+      private
+
+      # The colors of the vertices of a mesh lie below the coat.
+      def color_at(_hit) = @color
+    end
+    private_constant :Coat
+
+    def initialize(color:, fuzz: 0)
+      super
+      @coat = Coat.new(fuzz: fuzz, kind: :metal)
+      @base = Material.new(color: color)
+    end
+
+    def pick(hit, rng, ray)
+      cosine = [ray.direction.normalize.dot(hit.normal).abs, 1.0].min
+      rng.rand < REFLECTANCE + (1 - REFLECTANCE) * (1 - cosine)**5 ? @coat : @base
+    end
+
+    public :color_at
+  end
+
   # A surface that is metal in some places. As in glTF, the blue channel of the image tells where,
   # and the green channel how rough the metal is.
   class MetalMap < Material
+    include Mixed
+
     attr_reader :image, :metallic, :roughness
 
     def initialize(color:, image:, metallic: 1, roughness: 1, emission: Vec3.new(0, 0, 0))
@@ -487,15 +524,13 @@ module Caustics
     end
 
     # Returns the plain material at a hit. Where metal fades into the rest, chance decides.
-    def pick(hit, rng)
+    def pick(hit, rng, _ray = nil)
       _, green, blue, = @image.bytes_at(*(hit.uv || [0, 0]))
       share = blue / 255.0 * @metallic
       return @diffuse unless share >= 1 || (share.positive? && rng.rand < share)
 
       @metals[green] ||= Material.new(color: @color, fuzz: (green / 255.0 * @roughness)**2, kind: :metal)
     end
-
-    def scatter(ray, hit, rng) = pick(hit, rng).scatter(ray, hit, rng)
   end
 
   # Lets a part of the rays pass through a triangle: at random, or where alpha is below a cutoff.
@@ -742,6 +777,7 @@ module Caustics
     end
     def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: color.respond_to?(:value) ? color : vec(color), kind: :lambertian)
     def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz, kind: :metal)
+    def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz)
     def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: vec(tint), kind: :dielectric)
     def diffuse_light(color) = Material.new(emission: color.respond_to?(:value) ? color : vec(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
@@ -1292,7 +1328,11 @@ module Caustics
           record&.see(attenuation * emission, hit.normal)
           return gathered + light
         end
-        material = material.pick(hit, rng) if material.is_a?(MetalMap)
+        if material.is_a?(Mixed)
+          # The coat reflects only some rays, so its surface counts as the color below.
+          record&.see(attenuation * material.color_at(hit), hit.normal) if material.is_a?(Glossy)
+          material = material.pick(hit, rng, ray)
+        end
         scattered = material.scatter(ray, hit, rng)
         return gathered unless scattered
         ray, color = scattered
@@ -1444,7 +1484,7 @@ module Caustics
         lights, surfaces = objects.partition { |object| light?(object.material) }
         lamps = Lamps.of(scene) if surfaces.any? { |object| object.material.kind == :lambertian }
         metal, glass = %i[metal dielectric].map { |kind| surfaces.any? { |object| object.material.kind == kind } }
-        metal ||= paints.any?(MetalMap)
+        metal ||= paints.any?(Mixed)
         sky = scene.sky if scene.sky.is_a?(ImageTexture)
         images = [*sky, *paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
                   *triangles.map { |triangle| triangle.opacity&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
@@ -1618,7 +1658,7 @@ module Caustics
       end
       private_class_method :check
 
-      def textured?(material) = material.is_a?(MetalMap) || [material.color, material.emission].any? { |value| !value.is_a?(Vec3) }
+      def textured?(material) = material.is_a?(Mixed) || [material.color, material.emission].any? { |value| !value.is_a?(Vec3) }
       private_class_method :textured?
 
       # Returns what #paint multiplies by the texture.
@@ -1641,6 +1681,7 @@ module Caustics
         end
         body.concat(texture(material.color, "hit_color", images, noises, wrapped)) unless material.color.is_a?(Vec3)
         body.concat(metal_map(material, images, wrapped)) if material.is_a?(MetalMap)
+        body.concat(coat(material)) if material.is_a?(Glossy)
         ["if hit_paint == #{index}", *body.map { |line| "  #{line}" }, "end"]
       end
       private_class_method :paint
@@ -1706,6 +1747,19 @@ module Caustics
         ]
       end
       private_class_method :metal_map
+
+      # Mirrors Glossy#pick.
+      def coat(material)
+        [
+          "coat_cosine = min(abs(dot(normalize(ray_direction), hit_normal)), 1.0)",
+          *random("", "coat_choice", 10),
+          "if #{float(Glossy::REFLECTANCE)} + #{float(1 - Glossy::REFLECTANCE)} * pow(1.0 - coat_cosine, 5.0) > coat_choice",
+          "  hit_color = vec3(1.0, 1.0, 1.0)",
+          "  hit_fuzz = #{float(material.fuzz)}",
+          "end"
+        ]
+      end
+      private_class_method :coat
 
       def noise_tables(noise, index)
         [

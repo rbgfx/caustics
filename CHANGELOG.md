@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add the material `glossy(color, fuzz: 0)` for plastic, varnish, and porcelain. It has a color and reflects lamps and other objects, most of all at a flat angle. Every engine supports it.
 - Write a PNG to the standard output with `caustics render … -o -`, for example for `| termvas view -`, which shows it in the terminal.
 - Write the code to a file with `caustics codegen SCENE.rb -o FILE`. The option had no effect.
 - Point to `-o` in `caustics render scene.rb image.png`. The name was ignored.
