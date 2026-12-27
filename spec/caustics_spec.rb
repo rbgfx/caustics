@@ -157,7 +157,7 @@ RSpec.describe Caustics do
       end
     end
     %i[ruby rlsl_c].each do |engine|
-      large, small = [1.0, 0.001].map { |size| Caustics.render(scene.call(size), width: 24, height: 16, spp: 8, engine: engine).bytes.bytes }
+      large, small = [1.0, 0.00001].map { |size| Caustics.render(scene.call(size), width: 24, height: 16, spp: 8, engine: engine).bytes.bytes }
       expect(large.zip(small).sum { |first, second| (first - second).abs }.fdiv(large.length)).to be < 1
     end
   end

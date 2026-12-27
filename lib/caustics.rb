@@ -2461,7 +2461,9 @@ module Caustics
       private_class_method :exact
 
       def float(value)
-        format("%.9f", Float(value))
+        value = Float(value)
+        # Nine decimals leave one digit of the squared radius of a sphere that is a tenth of a millimeter wide.
+        format(value.abs.between?(Float::MIN, 0.001) ? "%.8e" : "%.9f", value)
       end
       private_class_method :float
     end
