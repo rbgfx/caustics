@@ -159,8 +159,9 @@ begin
     end
   when "codegen"
     code = Caustics::Engines::ShaderCodegen.generate(scene)
-    File.write(output, "#{code}\n") if output_explicit
-    puts output_explicit ? output : code
+    to_file = output_explicit && output != "-"
+    File.write(output, "#{code}\n") if to_file
+    puts to_file ? output : code
   when "preview"
     abort "caustics: preview accepts one engine" unless engines.one?
     begin
@@ -179,4 +180,6 @@ begin
   end
 rescue Caustics::UnsupportedError => error
   abort "caustics: #{error.message}"
+rescue SystemCallError => error
+  abort "caustics: #{error.message.sub(/ @ \w+(?= - )/, "")}"
 end

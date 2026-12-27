@@ -71,6 +71,7 @@ RSpec.describe Caustics do
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],
         [["render", scene, "-o", File.join(directory, "out.webp")], /unknown image format/],
         [["preview", scene, "--backend", "screen"], /Unknown backend: screen/],
+        [["codegen", scene, "-o", File.join(directory, "missing", "room.rlsl")], /No such file or directory - /],
         [["codegen", stripes], /textures of Caustics/]
       ].each do |arguments, message|
         _stdout, stderr, status = run.call(*arguments)
@@ -83,6 +84,7 @@ RSpec.describe Caustics do
       code = File.join(directory, "room.rlsl")
       expect(run.call("codegen", scene, "-o", code).first).to eq("#{code}\n")
       expect(File.read(code)).to eq(run.call("codegen", scene).first)
+      expect(run.call("codegen", scene, "-o", "-").first).to eq(File.read(code))
     end
 
     help, _stderr, status = run.call("render", "--help")
