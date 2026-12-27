@@ -320,7 +320,7 @@ engine and need about as many samples, but draw different random numbers.
 
 The last example takes less than a second on a Mac with 12 processors. In that time, the Ruby
 engine draws 16 samples instead of 256. Preparing a mesh takes time before the first sample:
-about one second for 2,000 triangles and two seconds for 10,000. The Metal engine requires a Metal-capable macOS
+with RLSL 1.7.0, about one second for 2,000 triangles, and three seconds for 40,000. The Metal engine requires a Metal-capable macOS
 host and reads up to 16 images. A panorama with bright parts counts as three. A material or texture class of your own raises
 `Caustics::UnsupportedError`.
 

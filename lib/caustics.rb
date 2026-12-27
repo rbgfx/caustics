@@ -2273,7 +2273,7 @@ module Caustics
       def image_uniforms(images) = images.each_with_index.to_h { |image, index| [:"image_#{index}", image] }
 
       # Keeps the digits of very small and very large numbers.
-      def exact(value) = "vec3(#{value.to_a.map { |component| format("%.8e", component).to_f }.join(', ')})"
+      def exact(value) = format("vec3(%.8e, %.8e, %.8e)", *value.to_a)
       private_class_method :exact
 
       def float(value)

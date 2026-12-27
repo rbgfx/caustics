@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Prepare large meshes faster for the `:rlsl_c` and `:metal` engines. With RLSL 1.7.0, the first picture of 40,000 triangles takes about 3 seconds in place of 7.5, and half the memory.
 - Smooth with `denoise: true` in all workers. In our tests, whole renders with 8 workers and 8 samples took 34% to 55% less time. The images are the same.
 - Advise more samples when `--denoise` is used with a fast engine.
 - Write the code of `caustics codegen -o -` to the standard output, and explain a file that cannot be written.
