@@ -323,11 +323,12 @@ module Caustics
   end
 
   class Triangle
-    attr_reader :a, :b, :c, :material, :normal, :normals, :uvs, :colors, :opacity
+    attr_reader :a, :b, :c, :material, :normal, :normals, :uvs, :colors, :opacity, :normal_map
 
-    def initialize(a:, b:, c:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
+    def initialize(a:, b:, c:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil, normal_map: nil)
       @a, @b, @c, @material = a, b, c, material
       @normals, @uvs, @colors, @opacity = normals, uvs, colors, opacity
+      @normal_map = normal_map if uvs && !turned_uvs.zero?
       raise ArgumentError, "triangle vertices must be finite" unless [a, b, c].all?(&:finite?)
       raise ArgumentError, "triangle vertices must not be collinear" if self.class.collinear?(a, b, c)
       @normal = (b - a).cross(c - a).normalize
@@ -370,6 +371,7 @@ module Caustics
       front_face = ray.direction.dot(@normal).negative?
       normal = front_face ? @normal : -@normal
       normal = smooth_normal(normal, u, v) if @normals
+      normal = tilt(normal, front_face, direction, uv) if @normal_map
       Hit.new(point: ray.at(distance), normal: normal, t: distance,
               front_face: front_face, material: @material, uv: uv, object: self, color: @colors && Vec3.new(*interpolate(@colors, u, v)))
     end
@@ -379,6 +381,17 @@ module Caustics
       minimum = 3.times.map { |axis| points.map { |point| point[axis] }.min }
       maximum = 3.times.map { |axis| points.map { |point| point[axis] }.max }
       Aabb.new(minimum: Vec3.new(*minimum), maximum: Vec3.new(*maximum))
+    end
+
+    # Returns the directions in which an image on the triangle runs to the right and up.
+    def across_image
+      return @across_image if @across_image
+
+      (ax, ay), (bx, by), (cx, cy) = @uvs
+      first, second = @b - @a, @c - @a
+      right = first * (cy - ay) - second * (by - ay)
+      up = first * (cx - ax) - second * (bx - ax)
+      @across_image = [right, up].map { |axis| (turned_uvs.negative? ? -axis : axis).normalize }
     end
 
     def lamp_area = (@b - @a).cross(@c - @a).length / 2
@@ -400,6 +413,24 @@ module Caustics
       return facing if normal.near_zero?
 
       (normal.dot(facing).negative? ? -normal : normal).normalize
+    end
+
+    # Twice the area of the triangle on its image, and negative if the image is mirrored.
+    def turned_uvs
+      (ax, ay), (bx, by), (cx, cy) = @uvs
+      (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+    end
+
+    # What stands out on the front is a dent on the back.
+    def tilt(facing, front_face, direction, uv)
+      side = front_face ? 1 : -1
+      right, up = across_image
+      x, y, z = @normal_map.slope(uv)
+      normal = (facing * z + right * (x * side) + up * (y * side)).normalize
+      # A slope that faces away from the viewer would be black.
+      toward = -direction.normalize
+      hidden = NormalMap::FLATTEST - normal.dot(toward)
+      hidden.positive? ? (normal + toward * hidden).normalize : normal
     end
   end
 
@@ -554,6 +585,26 @@ module Caustics
       alpha = @image && uv ? @alpha * @image.bytes_at(*uv)[3] / 255.0 : @alpha
       # The last digits of where a ray hits are as good as a random number, and spare every caller an rng.
       @cutoff ? alpha >= @cutoff : alpha > (u * 78_233.17 + v * 129_898.71 + distance * 43_758.55) % 1.0
+    end
+  end
+
+  # Tilts the surface of a triangle at each point, so that a flat one looks as if it had bumps. The red, green, and
+  # blue of the image tell how far to the right, up, and away from the surface it faces, as in glTF.
+  class NormalMap
+    # The cosine of the angle at which the viewer still sees a slope.
+    FLATTEST = 0.01
+
+    attr_reader :image, :strength
+
+    def initialize(image, strength: 1)
+      @image, @strength = image, Float(strength)
+      raise ArgumentError, "normal_map must be an image texture, such as image_texture(\"bricks_normal.png\")" unless image.instance_of?(ImageTexture)
+      raise ArgumentError, "normal map strength must be finite" unless @strength.finite?
+    end
+
+    def slope(uv)
+      red, green, blue, = @image.bytes_at(*uv)
+      [(red / 127.5 - 1) * @strength, (green / 127.5 - 1) * @strength, [blue / 127.5 - 1, 0.001].max]
     end
   end
 
@@ -746,7 +797,7 @@ module Caustics
            normals: outward * 2 + [-axis] * row + [axis] * row, material: material)
     end
 
-    def mesh(positions:, indices:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil)
+    def mesh(positions:, indices:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil, normal_map: nil)
       raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
       unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }
         raise ArgumentError, "mesh index out of range"
@@ -757,11 +808,13 @@ module Caustics
       uvs = vertex_values(uvs, "uvs", points.length, 2)
       colors = vertex_values(colors&.map { |color| color&.to_a&.first(3) }, "colors", points.length, 3)
       opacity = opacity.is_a?(ImageTexture) ? Opacity.new(1, image: opacity) : Opacity.new(opacity) unless opacity.nil? || opacity.is_a?(Opacity)
+      raise ArgumentError, "mesh normal_map needs uvs" if normal_map && !uvs
+      normal_map = NormalMap.new(normal_map) unless normal_map.nil? || normal_map.is_a?(NormalMap)
       triangles = indices.each_slice(3).filter_map do |corners|
         a, b, c = points.values_at(*corners)
         next if Triangle.collinear?(a, b, c)
 
-        Triangle.new(a: a, b: b, c: c, material: material, opacity: opacity, normals: corner_values(normals, corners),
+        Triangle.new(a: a, b: b, c: c, material: material, opacity: opacity, normal_map: normal_map, normals: corner_values(normals, corners),
                      uvs: corner_values(uvs, corners), colors: corner_values(colors, corners))
       end
       triangles.each { |triangle| add_object(triangle) }
@@ -781,6 +834,7 @@ module Caustics
       turn = rotation_by(rotation)
       source.world_primitives.select { |primitive| primitive.mode == :triangles }.flat_map do |primitive|
         look = material ? { material: material } : { colors: optional(primitive, :colors), **looks[primitive.material] }
+        look = look.except(:normal_map) unless primitive.uvs
         mesh(positions: primitive.positions.map { |point| turn.call(point) * scale + position }, indices: primitive.indices,
              normals: primitive.normals&.map { |normal| normal && turn.call(normal) }, uvs: primitive.uvs, **look)
       end
@@ -861,7 +915,7 @@ module Caustics
       image, metal_map, glow = %i[base_color_texture metallic_roughness_texture emissive_texture].map { |name| model_image(optional(source, name)) }
       factor = source.base_color_factor.first(3)
       color = image ? ImageTexture.new(image: image, tint: vec(factor)) : vec(factor)
-      { material: model_material(source, color, metal_map, glow), opacity: model_opacity(source, image) }
+      { material: model_material(source, color, metal_map, glow), opacity: model_opacity(source, image), normal_map: model_relief(source) }
     end
 
     def model_material(source, color, metal_map, glow)
@@ -890,6 +944,11 @@ module Caustics
 
       alpha = alpha < cutoff ? 0 : 1 if cutoff
       Opacity.new(alpha) if alpha < 1
+    end
+
+    def model_relief(source)
+      relief = model_image(optional(source, :normal_texture))
+      relief && NormalMap.new(ImageTexture.new(image: relief), strength: source.normal_scale || 1)
     end
 
     def optional(source, name) = source.respond_to?(name) ? source.public_send(name) : nil
@@ -1513,7 +1572,7 @@ module Caustics
         objects.each { |object| check(object) }
         triangles, shapes = objects.partition { |object| object.is_a?(Triangle) }
         paints = objects.map(&:material).select { |material| textured?(material) }.uniq
-        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity || (triangle.uvs && textured?(triangle.material)) }
+        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity || triangle.normal_map || (triangle.uvs && textured?(triangle.material)) }
           triangles, shapes = [], objects
         end
         if shapes.length + triangles.count { |triangle| light?(triangle.material) } > max_objects
@@ -1525,7 +1584,7 @@ module Caustics
         metal ||= paints.any?(Mixed)
         sky = scene.sky if scene.sky.is_a?(ImageTexture)
         images = [*sky, *paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
-                  *triangles.map { |triangle| triangle.opacity&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
+                  *triangles.flat_map { |triangle| [triangle.opacity&.image, triangle.normal_map&.image] }].grep(ImageTexture).map(&:image).uniq(&:object_id)
         images += glare_images(lamps.glare) if lamps&.glare
         properties = lambda do |object|
           material = object.material
@@ -1542,7 +1601,7 @@ module Caustics
         constants, search = triangles.any? ? mesh(triangles, camera, properties, images, wrapped, !lamps.nil?) : [[], []]
         noises = paints.flat_map { |material| [material.color, material.emission] }.grep(NoiseTexture).map(&:noise).uniq
         constants += noises.each_with_index.flat_map { |noise, index| noise_tables(noise, index) }
-        smooth = triangles.any?(&:normals)
+        smooth = triangles.any? { |triangle| triangle.normals || triangle.normal_map }
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -1602,9 +1661,10 @@ module Caustics
           *("      hit_normal = hit_face" if smooth),
           "      if dot(ray_direction, hit_normal) > 0.0",
           "        hit_normal = hit_normal * -1.0",
+          *("        hit_shade = hit_shade * -1.0" if smooth),
           *("        refraction_ratio = hit_index" if glass),
           "      end",
-          *(["      if dot(hit_shade, hit_normal) < 0.0", "        hit_shade = hit_shade * -1.0", "      end", "      hit_normal = hit_shade"] if smooth),
+          *("      hit_normal = hit_shade" if smooth),
           *random("      ", "scatter_z", 2),
           *random("      ", "scatter_turn", 3),
           "      scatter_z = scatter_z * 2.0 - 1.0",
@@ -1916,12 +1976,13 @@ module Caustics
           bounds = tree.bounds[node * 6, 6]
           [tree.skips[node], bounds.first(3).map { |value| value - margin }, bounds.last(3).map { |value| value + margin }]
         end
-        looks = triangles.map { |triangle| [triangle.material, triangle.opacity] }
+        looks = triangles.map { |triangle| [triangle.material, triangle.opacity, triangle.normal_map] }
         kinds = looks.uniq.each_with_index.to_h
         values = kinds.keys.map { |kind| properties.call(triangles[looks.index(kind)]) }
         smooth, painted, faint = %i[normals colors opacity].map { |name| triangles.any?(&name) }
         masks = wrapped ? kinds.keys.filter_map { |_, opacity| opacity&.image }.uniq : []
         cut = triangles.any? { |triangle| triangle.opacity&.cutoff }
+        reliefs = kinds.keys.filter_map(&:last).uniq
         limits = triangles.map { |triangle| triangle_limits(triangle) }
         constants = [
           constant("NODE_NEXT", nodes.map(&:first)),
@@ -1936,10 +1997,11 @@ module Caustics
           *(constant("LOOK_CUTOFF", kinds.keys.map { |_, opacity| float(opacity&.cutoff || -1) }) if cut),
           *(constant("CORNER_UV", triangles.flat_map { |triangle| triangle.uvs ? triangle.uvs.map { |uv| exact([*uv, 1]) } : ["vec3(0.0, 0.0, 0.0)"] * 3 }) if wrapped),
           *(constant("CORNER_NORMAL", corners(triangles, :normals, [0, 0, 0])) if smooth),
-          *(constant("CORNER_COLOR", corners(triangles, :colors, [1, 1, 1])) if painted)
+          *(constant("CORNER_COLOR", corners(triangles, :colors, [1, 1, 1])) if painted),
+          *(relief_constants(triangles, kinds, reliefs) if reliefs.any?)
         ]
         mask = [*(mask_lines(masks, images) if masks.any?), *(["if LOOK_CUTOFF[LOOK[leaf]] >= 0.0", "  solid = LOOK_CUTOFF[LOOK[leaf]] - 0.000001", "end"] if cut)]
-        [constants, mesh_search(nodes.length, values.first.keys, smooth: smooth, painted: painted, faint: faint, wrapped: wrapped, mask: mask, aims: aims)]
+        [constants, mesh_search(nodes.length, values.first.keys, smooth: smooth, painted: painted, faint: faint, wrapped: wrapped, mask: mask, aims: aims, relief: reliefs.any? ? relief_lines(reliefs, images) : [])]
       end
       private_class_method :mesh
 
@@ -1957,7 +2019,49 @@ module Caustics
       end
       private_class_method :mask_lines
 
-      def mesh_search(count, names, smooth:, painted:, faint:, wrapped:, mask:, aims:)
+      def relief_constants(triangles, kinds, reliefs)
+        axes = triangles.map { |triangle| triangle.normal_map ? triangle.across_image : [[0, 0, 0]] * 2 }
+        [
+          constant("IMAGE_RIGHT", axes.map { |right, _| exact(right) }),
+          constant("IMAGE_UP", axes.map { |_, up| exact(up) }),
+          constant("LOOK_RELIEF", kinds.keys.map { |_, _, relief| reliefs.index(relief) || -1 })
+        ]
+      end
+      private_class_method :relief_constants
+
+      # Mirrors Triangle#tilt.
+      def relief_lines(reliefs, images)
+        choices = reliefs.each_with_index.flat_map do |relief, index|
+          [
+            "  if relief == #{index}",
+            "    #{image_place("hit_uv", relief.image)}",
+            "    #{texel(relief.image, images)}",
+            "    relief_strength = #{float(relief.strength)}",
+            "  end"
+          ]
+        end
+        [
+          "relief = LOOK_RELIEF[look]",
+          "if relief >= 0",
+          "  relief_strength = 0.0",
+          "  texel = vec4(0.5, 0.5, 1.0, 1.0)",
+          *choices,
+          "  shade = hit_normal * max(texel.z * 2.0 - 1.0, 0.001) + (IMAGE_RIGHT[leaf] * (texel.x * 2.0 - 1.0) + IMAGE_UP[leaf] * (texel.y * 2.0 - 1.0)) * relief_strength",
+          "  hit_normal = normalize(shade)",
+          "  toward = normalize(ray_direction)",
+          "  if dot(toward, hit_face) < 0.0",
+          "    toward = toward * -1.0",
+          "  end",
+          "  hidden = #{float(NormalMap::FLATTEST)} - dot(hit_normal, toward)",
+          "  if hidden > 0.0",
+          "    hit_normal = normalize(hit_normal + toward * hidden)",
+          "  end",
+          "end"
+        ]
+      end
+      private_class_method :relief_lines
+
+      def mesh_search(count, names, smooth:, painted:, faint:, wrapped:, mask:, aims:, relief:)
         axes = %w[x y z]
         inside = "across >= 0.0 && along >= 0.0 && across + along <= 1.0"
         blend = lambda do |name|
@@ -2018,7 +2122,9 @@ module Caustics
           *names.map { |name| "  #{name} = LOOK_#{name.upcase}[look]" },
           *("  hit_color = hit_color * (#{blend.call("CORNER_COLOR")})" if painted),
           *("  hit_uv = #{blend.call("CORNER_UV")}" if wrapped),
-          *(["  hit_face = hit_normal", "  shade = #{blend.call("CORNER_NORMAL")}", "  if dot(shade, shade) > 0.000000000001", "    hit_normal = normalize(shade)", "  end"] if smooth),
+          *("  hit_face = hit_normal" if smooth || relief.any?),
+          *(["  shade = #{blend.call("CORNER_NORMAL")}", "  if dot(shade, shade) > 0.000000000001", "    hit_normal = normalize(shade)", "    if dot(shade, hit_face) < 0.0", "      hit_normal = hit_normal * -1.0", "    end", "  end"] if smooth),
+          *relief.map { |line| "  #{line}" },
           "end"
         ]
       end

@@ -462,7 +462,7 @@ RSpec.describe Caustics do
   it "keeps the metal, glass, glow, and opacity of glTF materials" do
     texture = Struct.new(:image, :path, keyword_init: true)
     look = Struct.new(:base_color_factor, :base_color_texture, :metallic, :roughness, :metallic_roughness_texture, :emissive, :emissive_texture,
-                      :alpha_mode, :alpha_cutoff, :transmission, :ior, keyword_init: true)
+                      :alpha_mode, :alpha_cutoff, :transmission, :ior, :normal_texture, :normal_scale, keyword_init: true)
     part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :colors, :material, keyword_init: true)
     pixels = ->(*bytes) { texture.new(image: Tessel::Image.from_rgba(2, 1, bytes.pack("C8"))) }
     triangle = lambda do |scene, colors: nil, **options|
@@ -471,6 +471,8 @@ RSpec.describe Caustics do
       scene.model(Struct.new(:world_primitives).new([source])).first
     end
     scene = Caustics::Scene.new
+    relief = triangle.call(scene, normal_texture: pixels.call(*[218, 128, 218, 255] * 2), normal_scale: -1)
+    expect(relief.hit(Caustics::Ray.new(Caustics::Vec3.new(0.2, 0.1, 1), Caustics::Vec3.new(0, 0, -1)), 0.001, 10).normal.x).to be_within(0.01).of(-Math.sqrt(0.5))
     left, right = [0.2, 0.7].map { |x| Caustics::Ray.new(Caustics::Vec3.new(x, 0.1, 1), Caustics::Vec3.new(0, 0, -1)) }
     color = ->(shape, ray) { shape.material.scatter(ray, shape.hit(ray, 0.001, 10), Caustics::Rng.new(1)).last.to_a }
 
@@ -976,7 +978,23 @@ RSpec.describe Caustics do
       mesh positions: [[-1.4, -1.4, 0], [1.4, -1.4, 0], [0, 0, 0]], indices: [0, 1, 2], colors: [[0, 0, 1]] * 3, material: glossy([1, 1, 1])
       sphere center: [0, 3, 3], radius: 1, material: diffuse_light([5, 5, 5])
     end
-    scenes.push(patterns, images, outside, globes, coats) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+    # The left sheets are flat, and one shows its back. The right ones have smooth normals or a mirrored image.
+    reliefs = Caustics::Scene.build do
+      background sky: false
+      camera from: [0, 0, 4], to: [0, 0, 0], fov: 40
+      sphere center: [3, 3, 5], radius: 2, material: diffuse_light([6, 5, 4])
+      picture = ->(*pixels) { image_texture(Tessel::Image.from_rgba(2, 1, pixels.flatten.pack("C*"))) }
+      right, up = picture.call([240, 128, 180, 255], [128, 128, 255, 255]), Caustics::NormalMap.new(picture.call([128, 240, 180, 255], [20, 60, 160, 255]), strength: 0.8)
+      sheet = lambda do |left, bottom, indices: [0, 1, 2, 0, 2, 3], uvs: [[0, 1], [1, 1], [1, 0], [0, 0]], **look|
+        points = [[left, bottom, 0.2], [left + 1.2, bottom, 0], [left + 1.2, bottom + 1.2, 0], [left, bottom + 1.2, 0.2]]
+        mesh positions: points, indices: indices, uvs: uvs, **look
+      end
+      sheet.call(-1.25, 0.05, material: lambertian([0.8, 0.8, 0.8]), normal_map: right)
+      sheet.call(-1.25, -1.25, material: lambertian([0.9, 0.5, 0.3]), normal_map: up, indices: [0, 2, 1, 0, 3, 2])
+      sheet.call(0.05, 0.05, material: lambertian([0.9, 0.9, 0.9]), normal_map: up, normals: [[-0.5, 0, 1], [0.5, 0, 1], [0.5, 0, 1], [-0.5, 0, 1]])
+      sheet.call(0.05, -1.25, material: lambertian([0.3, 0.5, 0.9]), normal_map: right, uvs: [[1, 1], [0, 1], [0, 0], [1, 0]])
+    end
+    scenes.push(patterns, images, outside, globes, coats, reliefs) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
     scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|
@@ -992,6 +1010,33 @@ RSpec.describe Caustics do
 
       quarters.transpose.each { |ruby, shader| expect(shader).to be_within(6).of(ruby) }
     end
+  end
+
+  it "tilts a mesh as its normal map tells" do
+    scene = Caustics::Scene.new
+    # The normal faces 45 degrees to the right of the image, or up.
+    right, up, away = [[218, 128, 218], [128, 218, 218], [255, 128, 128]].map { |pixel| scene.image_texture(Tessel::Image.from_rgba(1, 1, [*pixel, 255].pack("C*"))) }
+    normal = lambda do |map, uvs: [[0, 0], [1, 0], [0, 1], [1, 1]], indices: [0, 2, 1, 1, 2, 3]|
+      sheet = Caustics::Scene.new
+      sheet.mesh(positions: [[-1, 1, 0], [1, 1, 0], [-1, -1, 0], [1, -1, 0]], indices: indices, uvs: uvs, normal_map: map, material: sheet.lambertian)
+      sheet.hit(Caustics::Ray.new(Caustics::Vec3.new(0.5, 0.25, 3), Caustics::Vec3.new(0, 0, -1)), 0.001, Float::INFINITY).normal.to_a
+    end
+    near = ->(*values) { match(values.map { |value| be_within(0.01).of(value) }) }
+    slope = Math.sqrt(0.5)
+
+    expect(normal.call(right)).to near.call(slope, 0, slope)
+    expect(normal.call(up)).to near.call(0, slope, slope)
+    expect(normal.call(right, uvs: [[1, 0], [0, 0], [1, 1], [0, 1]])).to near.call(-slope, 0, slope)
+    expect(normal.call(Caustics::NormalMap.new(right, strength: 0))).to near.call(0, 0, 1)
+    # From behind, a bump is a dent.
+    expect(normal.call(right, indices: [0, 1, 2, 1, 3, 2])).to near.call(-slope, 0, slope)
+    expect(normal.call(away)[2]).to be > 0
+    # An image that shows one point on the whole triangle has no direction.
+    expect(normal.call(right, uvs: [[0, 0]] * 4)).to eq([0, 0, 1])
+
+    points = { positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], material: scene.lambertian }
+    expect { scene.mesh(**points, normal_map: right) }.to raise_error(ArgumentError, /normal_map needs uvs/)
+    expect { scene.mesh(**points, uvs: [[0, 0], [1, 0], [0, 1]], normal_map: "bricks.png") }.to raise_error(ArgumentError, /normal_map must be an image texture/)
   end
 
   it "asks for a newer Metaco when it cannot read pixels" do

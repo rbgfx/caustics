@@ -60,6 +60,12 @@ module Caustics
     attr_reader image: Tessel::Image
   end
 
+  class NormalMap
+    attr_reader image: ImageTexture
+    attr_reader strength: Float
+    def initialize: (ImageTexture image, ?strength: Numeric) -> void
+  end
+
   class NoiseTexture
   end
 
@@ -88,7 +94,7 @@ module Caustics
     def quad: (a: vector, b: vector, c: vector, d: vector, material: Material) -> untyped
     def box: (center: vector, size: Numeric | vector, material: Material, ?rotation: vector) -> untyped
     def cylinder: (from: vector, to: vector, radius: Numeric, material: Material, ?to_radius: Numeric) -> untyped
-    def mesh: (positions: Array[vector], indices: Array[Integer], material: Material, ?normals: untyped, ?uvs: untyped, ?colors: untyped, ?opacity: untyped) -> untyped
+    def mesh: (positions: Array[vector], indices: Array[Integer], material: Material, ?normals: untyped, ?uvs: untyped, ?colors: untyped, ?opacity: untyped, ?normal_map: ImageTexture | NormalMap) -> untyped
     # Takes the path of a model or a scene of Riggle.
     def model: (untyped source, ?material: Material?, ?position: vector, ?rotation: vector, ?scale: Numeric) -> untyped
 

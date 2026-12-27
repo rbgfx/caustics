@@ -19,6 +19,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
 - OBJ and glTF models with their materials, through optional Riggle.
+- Normal maps, which make flat triangles look rough, dented, or studded.
 - Lambertian, metal, glossy, dielectric, emission, checker, image, and Perlin textures.
 - A panorama as background and light, also in HDR (`.hdr`).
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
@@ -168,6 +169,7 @@ Otherwise these parts of a file show in the image:
 - Transparency. `MASK` and `BLEND` materials of glTF files and the opacity of OBJ files let
   a part of the rays pass. Riggle 0.3.0 or newer also reads the glass of glTF files
   (`KHR_materials_transmission`), which refracts light.
+- Normal maps, with Riggle 0.9.0 or newer.
 
 A model texture that is missing or that
 [Tessel](https://github.com/rbgfx/tessel) cannot decode is left out.
@@ -186,6 +188,18 @@ scene.mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: [0,
 Pass `colors:` for one color per position, which multiplies the color of the material.
 `opacity:` is a number from 0 to 1, or an image texture whose alpha cuts shapes such as
 leaves out of the triangles.
+
+`normal_map:` takes an image texture that tilts the surface at each point, so that a flat wall
+shows its bricks. The red, green, and blue of each pixel tell how far the surface faces to the
+right of the image, to its top, and away from the wall, as in glTF. It works with every material
+and needs `uvs:`. `NormalMap` makes the bumps weaker, stronger, or, below zero, into dents:
+
+~~~ruby
+bumps = scene.image_texture("bricks_normal.png")
+scene.mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: [0, 1, 2, 0, 2, 3],
+           uvs: [[0, 1], [1, 1], [1, 0], [0, 0]], material: scene.glossy([0.6, 0.2, 0.1]),
+           normal_map: Caustics::NormalMap.new(bumps, strength: 0.5)
+~~~
 
 `metal` and `diffuse_light` accept textures too. `image_texture` multiplies the image by an optional
 `tint:` color.
