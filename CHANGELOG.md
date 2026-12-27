@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Take the names and the hexadecimal digits of colors in materials, lamps, tints, and skies, as in `metal("gold")`. A material with such a string was black.
+- Explain surfaces such as `lambertian([255, 0, 0])`, whose numbers go from 0 to 1. They reflected 255 times the light.
 - Take objects with a `to_image` method, such as sketches of Gesso, in `image_texture` and as the sky.
 - Explain points and colors that are not three numbers. Missing numbers counted as 0.
 - Make flat triangles and spheres look rough, dented, or studded with `mesh ..., normal_map:` and `sphere ..., wrap: true, normal_map:`, in all engines. Models show their normal maps too, with Riggle 0.9.0 or newer.

@@ -120,6 +120,10 @@ RSpec.describe Caustics do
     expect { scene.lambertian("reddish") }.to raise_error(ArgumentError, /color must be/)
     expect { scene.background(sky: "reddish") }.to raise_error(ArgumentError, /color must be/)
     expect { scene.background(sky: "missing.png") }.to raise_error(Errno::ENOENT)
+    expect(scene.lambertian(:tomato).color.to_a).to eq(scene.lambertian("tomato").color.to_a)
+    expect(scene.background(sky: :white).to_a.map(&:to_a)).to eq([[1, 1, 1], [1, 1, 1]])
+    expect(scene.diffuse_light([15, 15, 15]).emission.to_a).to eq([15, 15, 15])
+    expect { scene.lambertian([255, 0, 0]) }.to raise_error(ArgumentError, /from 0 to 1.*as "#ff0000"/)
     expect { scene.lambertian("wood.png") }.to raise_error(ArgumentError, 'wood.png is not a color; use image_texture("wood.png") for an image')
   end
 

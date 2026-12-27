@@ -3,7 +3,7 @@ module Caustics
 
   type vector = [Numeric, Numeric, Numeric] | Array[Numeric] | Vec3 | _Vector
   # A color, or a texture that gives a color for each point.
-  type paint = String | vector | _Texture | Texture | ImageTexture | NoiseTexture
+  type paint = String | Symbol | vector | _Texture | Texture | ImageTexture | NoiseTexture
   type engine = :ruby | :rlsl_c | :metal
 
   # Vectors of other gems, such as Larb and Riggle.

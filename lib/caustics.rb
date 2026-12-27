@@ -743,7 +743,7 @@ module Caustics
       @sky = case sky
              when ->(value) { value.is_a?(String) && File.extname(value).empty? && !File.file?(value) } then gradient(sky)
              when String, Tessel::Image, ->(source) { source.respond_to?(:to_path) || source.respond_to?(:to_image) } then image_texture(sky)
-             when Vec3, Array then gradient(sky)
+             when Vec3, Array, Symbol then gradient(sky)
              else sky
              end
     end
@@ -878,9 +878,9 @@ module Caustics
       @bvh = bounded.empty? ? nil : BvhNode.new(bounded)
       @bvh_objects = @objects.dup
     end
-    def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: paint(color), kind: :lambertian)
-    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: paint(color), fuzz: fuzz, kind: :metal)
-    def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: paint(color), fuzz: fuzz)
+    def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: reflection(color), kind: :lambertian)
+    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: reflection(color), fuzz: fuzz, kind: :metal)
+    def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: reflection(color), fuzz: fuzz)
     def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: paint(tint), kind: :dielectric)
     def diffuse_light(color) = Material.new(emission: paint(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: paint(first), second: paint(second), scale: scale)
@@ -897,14 +897,25 @@ module Caustics
     # Textures stay as they are. Strings name a color as it looks in the image, which holds the square root of the light.
     def paint(color)
       return color if color.respond_to?(:value)
+
+      color = color.name if color.is_a?(Symbol)
       return vec(color) unless color.is_a?(String)
       raise ArgumentError, "#{color} is not a color; use image_texture(#{color.inspect}) for an image" unless File.extname(color).empty?
 
       vec(Tessel::Color.pack(color).bytes.first(3).map { |byte| (byte / 255.0)**2 })
     end
 
+    # Only a lamp gives off more light than it gets, so whole numbers above 1 count to 255 as in other programs.
+    def reflection(color)
+      if color.is_a?(Array) && color.any? { |channel| channel.is_a?(Integer) && channel > 1 }
+        raise ArgumentError, "a surface reflects from 0 to 1 of the light, got #{color.inspect}; write a color of 0 to 255 as \"##{color.first(3).map { |channel| format("%02x", channel.to_i.clamp(0, 255)) }.join}\""
+      end
+
+      paint(color)
+    end
+
     def gradient(sky)
-      color = ->(value) { value.is_a?(Vec3) || value.is_a?(String) || (value.is_a?(Array) && value.length == 3 && value.all?(Numeric)) }
+      color = ->(value) { value.is_a?(Vec3) || value.is_a?(String) || value.is_a?(Symbol) || (value.is_a?(Array) && value.length == 3 && value.all?(Numeric)) }
       colors = color.call(sky) ? [sky, sky] : sky
       return Gradient.new(*colors.map { |value| paint(value) }) if colors.length == 2 && colors.all?(&color)
 
