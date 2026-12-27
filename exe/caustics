@@ -15,6 +15,7 @@ output = "out.png"
 output_explicit = false
 size = [400, 225]
 spp = 4
+backend = :auto
 workers = nil
 seed = 42
 max_depth = 8
@@ -34,6 +35,7 @@ parser = OptionParser.new do |options|
   options.on("--clamp LIGHT", Float, "Limit of indirect lamp light, against bright specks; try 2") { |value| clamp = value }
   options.on("--denoise", "Smooth the noise that few samples leave; ruby engine only") { denoise = true }
   options.on("--engine NAME", "ruby, rlsl_c or metal; bench accepts a comma separated list") { |value| engines = value.split(",").map { |name| name.to_sym } }
+  options.on("--backend NAME", "auto, cocoa, x11, wayland or terminal; preview only") { |value| backend = value.to_sym }
   options.on("--progress-gif", "Write a cumulative frame after every sample") { progress_gif = true }
 end
 begin
@@ -139,8 +141,12 @@ begin
     rescue LoadError
       abort "caustics: preview requires the optional rbgl gem"
     end
-    Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output,
-                            engine: engines.first, workers: workers)
+    begin
+      Caustics.preview(scene, width: size[0], height: size[1], spp: spp, max_depth: max_depth, seed: seed, output: output,
+                              engine: engines.first, workers: workers, backend: backend)
+    rescue RBGL::GUI::BackendUnavailable, RBGL::GUI::BackendSelectionError => error
+      abort "caustics: #{error.message}"
+    end
   end
 rescue Caustics::UnsupportedError => error
   abort "caustics: #{error.message}"

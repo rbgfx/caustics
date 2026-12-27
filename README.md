@@ -66,7 +66,8 @@ caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 The gem includes `scenes/weekend.rb`, `scenes/cornell.rb`, `scenes/glass.rb`, and
 `scenes/shader.rb`. The command finds them from any directory. `preview` opens a window
 and needs the optional [RBGL](https://github.com/rbgfx/rbgl) gem. With `--engine rlsl_c`,
-the picture gets clear much sooner.
+the picture gets clear much sooner. `--backend terminal` shows the preview in the terminal,
+also over SSH, and needs Termvas and RBGL 1.5.0 or newer.
 
 `caustics --help` lists every option. `render` uses all processors, and `--workers 1` only one. In a terminal, `render` shows the progress
 and the remaining time of the Ruby engine.
