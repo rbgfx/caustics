@@ -217,6 +217,8 @@ scene.sphere center: [0, 1, 0], radius: 1, wrap: true, rotation: [0, -140, 0],
              material: scene.lambertian(scene.image_texture("earth.png"))
 ~~~
 
+Such a sphere also takes a `normal_map:`, for example for mountains or craters.
+
 ### Shapes, materials, and light
 
 | Shapes | Materials | Textures for `lambertian`, `metal`, `glossy`, and `diffuse_light` |

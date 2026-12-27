@@ -88,7 +88,7 @@ module Caustics
     def camera: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> Camera
     def background: (?sky: untyped) -> untyped
 
-    def sphere: (center: vector, radius: Numeric, material: Material, ?wrap: bool, ?rotation: vector) -> untyped
+    def sphere: (center: vector, radius: Numeric, material: Material, ?wrap: bool, ?rotation: vector, ?normal_map: ImageTexture | NormalMap) -> untyped
     def plane: (point: vector, normal: vector, material: Material) -> untyped
     def triangle: (a: vector, b: vector, c: vector, material: Material) -> untyped
     def quad: (a: vector, b: vector, c: vector, d: vector, material: Material) -> untyped

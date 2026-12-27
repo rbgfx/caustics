@@ -252,11 +252,11 @@ module Caustics
     # An image would start again at 1.
     BOTTOM = 0.999999
 
-    attr_reader :center, :radius, :material, :axes
+    attr_reader :center, :radius, :material, :axes, :normal_map
 
     # The axes tell how the sphere is turned, where an image wraps around it.
-    def initialize(center:, radius:, material:, axes: nil)
-      @center, @radius, @material, @axes = center, radius.to_f, material, axes
+    def initialize(center:, radius:, material:, axes: nil, normal_map: nil)
+      @center, @radius, @material, @axes, @normal_map = center, radius.to_f, material, axes, normal_map
       raise ArgumentError, "sphere center must be finite" unless @center.finite?
       raise ArgumentError, "sphere radius must be positive and finite" unless @radius.finite? && @radius.positive?
     end
@@ -276,13 +276,21 @@ module Caustics
       point = ray.at(root)
       outward = (point - @center) / @radius
       front_face = ray.direction.dot(outward).negative?
-      Hit.new(point: point, normal: front_face ? outward : -outward, t: root, front_face: front_face, material: @material, uv: @axes && uv(outward), object: self)
+      normal, place = front_face ? outward : -outward, @axes && uv(outward)
+      normal = @normal_map.tilt(normal, front_face, direction, place, *across_image(outward)) if @normal_map
+      Hit.new(point: point, normal: normal, t: root, front_face: front_face, material: @material, uv: place, object: self)
     end
 
     # The center of the image faces the Z axis, and its first row is at the top.
     def uv(outward)
       x, y, z = @axes.map { |axis| axis.dot(outward) }
       [0.5 + Math.atan2(x, z) / (2 * Math::PI), [Math.acos(y.clamp(-1.0, 1.0)) / Math::PI, BOTTOM].min]
+    end
+
+    # Returns the directions in which an image around the sphere runs to the right and up.
+    def across_image(outward)
+      right = @axes[1].cross(outward).normalize
+      [right, outward.cross(right)]
     end
 
     def bounding_box
@@ -371,7 +379,7 @@ module Caustics
       front_face = ray.direction.dot(@normal).negative?
       normal = front_face ? @normal : -@normal
       normal = smooth_normal(normal, u, v) if @normals
-      normal = tilt(normal, front_face, direction, uv) if @normal_map
+      normal = @normal_map.tilt(normal, front_face, direction, uv, *across_image) if @normal_map
       Hit.new(point: ray.at(distance), normal: normal, t: distance,
               front_face: front_face, material: @material, uv: uv, object: self, color: @colors && Vec3.new(*interpolate(@colors, u, v)))
     end
@@ -419,18 +427,6 @@ module Caustics
     def turned_uvs
       (ax, ay), (bx, by), (cx, cy) = @uvs
       (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
-    end
-
-    # What stands out on the front is a dent on the back.
-    def tilt(facing, front_face, direction, uv)
-      side = front_face ? 1 : -1
-      right, up = across_image
-      x, y, z = @normal_map.slope(uv)
-      normal = (facing * z + right * (x * side) + up * (y * side)).normalize
-      # A slope that faces away from the viewer would be black.
-      toward = -direction.normalize
-      hidden = NormalMap::FLATTEST - normal.dot(toward)
-      hidden.positive? ? (normal + toward * hidden).normalize : normal
     end
   end
 
@@ -588,7 +584,7 @@ module Caustics
     end
   end
 
-  # Tilts the surface of a triangle at each point, so that a flat one looks as if it had bumps. The red, green, and
+  # Tilts the surface of a triangle or a sphere at each point, so that a flat one looks as if it had bumps. The red, green, and
   # blue of the image tell how far to the right, up, and away from the surface it faces, as in glTF.
   class NormalMap
     # The cosine of the angle at which the viewer still sees a slope.
@@ -602,9 +598,16 @@ module Caustics
       raise ArgumentError, "normal map strength must be finite" unless @strength.finite?
     end
 
-    def slope(uv)
+    # Takes the normal that faces the viewer, and where the image runs to the right and up on the front.
+    # What stands out on the front is a dent on the back.
+    def tilt(facing, front_face, direction, uv, right, up)
       red, green, blue, = @image.bytes_at(*uv)
-      [(red / 127.5 - 1) * @strength, (green / 127.5 - 1) * @strength, [blue / 127.5 - 1, 0.001].max]
+      strength = front_face ? @strength : -@strength
+      normal = (facing * [blue / 127.5 - 1, 0.001].max + right * ((red / 127.5 - 1) * strength) + up * ((green / 127.5 - 1) * strength)).normalize
+      # A slope that faces away from the viewer would be black.
+      toward = -direction.normalize
+      hidden = FLATTEST - normal.dot(toward)
+      hidden.positive? ? (normal + toward * hidden).normalize : normal
     end
   end
 
@@ -737,9 +740,10 @@ module Caustics
     end
 
     # With wrap, an image texture covers the sphere like a globe, which the rotation turns as in #box.
-    def sphere(center:, radius:, material:, wrap: false, rotation: [0, 0, 0])
+    def sphere(center:, radius:, material:, wrap: false, rotation: [0, 0, 0], normal_map: nil)
+      raise ArgumentError, "sphere normal_map needs wrap: true" if normal_map && !wrap
       axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map { |axis| rotation_by(vec(rotation)).call(vec(axis)) } if wrap
-      add_object(Sphere.new(center: vec(center), radius: radius, material: material, axes: axes))
+      add_object(Sphere.new(center: vec(center), radius: radius, material: material, axes: axes, normal_map: relief(normal_map)))
     end
 
     def plane(point:, normal:, material:)
@@ -809,7 +813,7 @@ module Caustics
       colors = vertex_values(colors&.map { |color| color&.to_a&.first(3) }, "colors", points.length, 3)
       opacity = opacity.is_a?(ImageTexture) ? Opacity.new(1, image: opacity) : Opacity.new(opacity) unless opacity.nil? || opacity.is_a?(Opacity)
       raise ArgumentError, "mesh normal_map needs uvs" if normal_map && !uvs
-      normal_map = NormalMap.new(normal_map) unless normal_map.nil? || normal_map.is_a?(NormalMap)
+      normal_map = relief(normal_map)
       triangles = indices.each_slice(3).filter_map do |corners|
         a, b, c = points.values_at(*corners)
         next if Triangle.collinear?(a, b, c)
@@ -960,6 +964,8 @@ module Caustics
       warn "Caustics: skipped a model texture: #{error.message}"
       nil
     end
+
+    def relief(map) = map.nil? || map.is_a?(NormalMap) ? map : NormalMap.new(map)
 
     def vertex_values(values, name, count, size)
       return unless values
@@ -1572,7 +1578,7 @@ module Caustics
         objects.each { |object| check(object) }
         triangles, shapes = objects.partition { |object| object.is_a?(Triangle) }
         paints = objects.map(&:material).select { |material| textured?(material) }.uniq
-        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity || triangle.normal_map || (triangle.uvs && textured?(triangle.material)) }
+        if triangles.length <= FEW_TRIANGLES && triangles.none? { |triangle| triangle.normals || triangle.colors || triangle.opacity || relief(triangle) || (triangle.uvs && textured?(triangle.material)) }
           triangles, shapes = [], objects
         end
         if shapes.length + triangles.count { |triangle| light?(triangle.material) } > max_objects
@@ -1584,7 +1590,7 @@ module Caustics
         metal ||= paints.any?(Mixed)
         sky = scene.sky if scene.sky.is_a?(ImageTexture)
         images = [*sky, *paints.flat_map { |material| [material.color, material.emission, (material.image if material.is_a?(MetalMap))] },
-                  *triangles.flat_map { |triangle| [triangle.opacity&.image, triangle.normal_map&.image] }].grep(ImageTexture).map(&:image).uniq(&:object_id)
+                  *triangles.map { |triangle| triangle.opacity&.image }, *[*triangles, *shapes].map { |object| relief(object)&.image }].grep(ImageTexture).map(&:image).uniq(&:object_id)
         images += glare_images(lamps.glare) if lamps&.glare
         properties = lambda do |object|
           material = object.material
@@ -1601,7 +1607,7 @@ module Caustics
         constants, search = triangles.any? ? mesh(triangles, camera, properties, images, wrapped, !lamps.nil?) : [[], []]
         noises = paints.flat_map { |material| [material.color, material.emission] }.grep(NoiseTexture).map(&:noise).uniq
         constants += noises.each_with_index.flat_map { |noise, index| noise_tables(noise, index) }
-        smooth = triangles.any? { |triangle| triangle.normals || triangle.normal_map }
+        smooth = triangles.any?(&:normals) || [*triangles, *shapes].any? { |object| relief(object) }
 
         lines = [
           "|frag_coord, resolution, uniforms|",
@@ -1627,6 +1633,7 @@ module Caustics
           "    hit = false",
           "    hit_point = vec3(0.0, 0.0, 0.0)",
           "    hit_normal = vec3(0.0, 1.0, 0.0)",
+          *("    hit_face = hit_normal" if smooth),
           "    hit_color = vec3(0.0, 0.0, 0.0)"
         ]
         lines.concat(["    if aiming", "      closest = lamp_limit", "    end"]) if lamps
@@ -1639,10 +1646,11 @@ module Caustics
         lines.concat(["    ray_square = dot(ray_direction, ray_direction)", "    ray_share = 1.0 / ray_square"]) if shapes.any?(Sphere)
         shapes.each_with_index do |object, index|
           surface = properties.call(object).map { |name, value| "#{name} = #{value}" }
+          surface << "hit_face = hit_normal" if smooth
           surface += object.is_a?(Sphere) && object.axes ? globe(object.axes) : ["hit_uv = vec3(0.0, 0.0, 0.0)"] if wrapped
+          surface += globe_relief(object, images) if relief(object)
           lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
         end
-        lines << "    hit_face = hit_normal" if smooth
         lines.concat(search.map { |line| "    #{line}" })
         lines.concat(lamp_reached) if lamps
         if lights.any?
@@ -1932,6 +1940,17 @@ module Caustics
       end
       private_class_method :globe
 
+      # Mirrors Sphere#across_image.
+      def globe_relief(object, images)
+        [
+          "image_right = cross(#{vector(object.axes[1])}, hit_face)",
+          "image_right = image_right / max(length(image_right), 0.000001)",
+          *relief_texel(object.normal_map, images),
+          *tilt("image_right", "cross(hit_face, image_right)", float(object.normal_map.strength))
+        ]
+      end
+      private_class_method :globe_relief
+
       # A triangle is a plane with a limit. The dot products of a point with two fixed
       # vectors give its weights of b and c.
       def flat(object, index, surface)
@@ -1976,7 +1995,7 @@ module Caustics
           bounds = tree.bounds[node * 6, 6]
           [tree.skips[node], bounds.first(3).map { |value| value - margin }, bounds.last(3).map { |value| value + margin }]
         end
-        looks = triangles.map { |triangle| [triangle.material, triangle.opacity, triangle.normal_map] }
+        looks = triangles.map { |triangle| [triangle.material, triangle.opacity, relief(triangle)] }
         kinds = looks.uniq.each_with_index.to_h
         values = kinds.keys.map { |kind| properties.call(triangles[looks.index(kind)]) }
         smooth, painted, faint = %i[normals colors opacity].map { |name| triangles.any?(&name) }
@@ -2020,7 +2039,7 @@ module Caustics
       private_class_method :mask_lines
 
       def relief_constants(triangles, kinds, reliefs)
-        axes = triangles.map { |triangle| triangle.normal_map ? triangle.across_image : [[0, 0, 0]] * 2 }
+        axes = triangles.map { |triangle| relief(triangle) ? triangle.across_image : [[0, 0, 0]] * 2 }
         [
           constant("IMAGE_RIGHT", axes.map { |right, _| exact(right) }),
           constant("IMAGE_UP", axes.map { |_, up| exact(up) }),
@@ -2029,13 +2048,18 @@ module Caustics
       end
       private_class_method :relief_constants
 
-      # Mirrors Triangle#tilt.
+      # Returns the normal map of an object. A lamp in one color looks the same everywhere.
+      def relief(object) = (object.normal_map if !object.is_a?(Plane) && !light?(object.material))
+      private_class_method :relief
+
+      def relief_texel(relief, images) = [image_place("hit_uv", relief.image), texel(relief.image, images)]
+      private_class_method :relief_texel
+
       def relief_lines(reliefs, images)
         choices = reliefs.each_with_index.flat_map do |relief, index|
           [
             "  if relief == #{index}",
-            "    #{image_place("hit_uv", relief.image)}",
-            "    #{texel(relief.image, images)}",
+            *relief_texel(relief, images).map { |line| "    #{line}" },
             "    relief_strength = #{float(relief.strength)}",
             "  end"
           ]
@@ -2046,20 +2070,27 @@ module Caustics
           "  relief_strength = 0.0",
           "  texel = vec4(0.5, 0.5, 1.0, 1.0)",
           *choices,
-          "  shade = hit_normal * max(texel.z * 2.0 - 1.0, 0.001) + (IMAGE_RIGHT[leaf] * (texel.x * 2.0 - 1.0) + IMAGE_UP[leaf] * (texel.y * 2.0 - 1.0)) * relief_strength",
-          "  hit_normal = normalize(shade)",
-          "  toward = normalize(ray_direction)",
-          "  if dot(toward, hit_face) < 0.0",
-          "    toward = toward * -1.0",
-          "  end",
-          "  hidden = #{float(NormalMap::FLATTEST)} - dot(hit_normal, toward)",
-          "  if hidden > 0.0",
-          "    hit_normal = normalize(hit_normal + toward * hidden)",
-          "  end",
+          *tilt("IMAGE_RIGHT[leaf]", "IMAGE_UP[leaf]", "relief_strength").map { |line| "  #{line}" },
           "end"
         ]
       end
       private_class_method :relief_lines
+
+      # Mirrors NormalMap#tilt.
+      def tilt(right, up, strength)
+        [
+          "hit_normal = normalize(hit_normal * max(texel.z * 2.0 - 1.0, 0.001) + (#{right} * (texel.x * 2.0 - 1.0) + #{up} * (texel.y * 2.0 - 1.0)) * #{strength})",
+          "toward = normalize(ray_direction)",
+          "if dot(toward, hit_face) < 0.0",
+          "  toward = toward * -1.0",
+          "end",
+          "hidden = #{float(NormalMap::FLATTEST)} - dot(hit_normal, toward)",
+          "if hidden > 0.0",
+          "  hit_normal = normalize(hit_normal + toward * hidden)",
+          "end"
+        ]
+      end
+      private_class_method :tilt
 
       def mesh_search(count, names, smooth:, painted:, faint:, wrapped:, mask:, aims:, relief:)
         axes = %w[x y z]

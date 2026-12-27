@@ -994,7 +994,23 @@ RSpec.describe Caustics do
       sheet.call(0.05, 0.05, material: lambertian([0.9, 0.9, 0.9]), normal_map: up, normals: [[-0.5, 0, 1], [0.5, 0, 1], [0.5, 0, 1], [-0.5, 0, 1]])
       sheet.call(0.05, -1.25, material: lambertian([0.3, 0.5, 0.9]), normal_map: right, uvs: [[1, 1], [0, 1], [0, 0], [1, 0]])
     end
-    scenes.push(patterns, images, outside, globes, coats, reliefs) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
+    globe_reliefs = Caustics::Scene.build do
+      background sky: false
+      camera from: [0, 0, 4], to: [0, 0, 0], fov: 40
+      map = image_texture(Tessel::Image.from_rgba(1, 1, [218, 170, 200, 255].pack("C*")))
+      sphere center: [3, 3, 5], radius: 2, material: diffuse_light([6, 5, 4])
+      sphere center: [-0.7, 0.4, 0], radius: 0.65, material: lambertian([0.8, 0.8, 0.8]), wrap: true, rotation: [40, 20, 0], normal_map: map
+      sphere center: [0.7, 0.4, 0], radius: 0.65, material: lambertian([0.9, 0.5, 0.3]), wrap: true, normal_map: Caustics::NormalMap.new(map, strength: -1)
+    end
+    # A normal map does not change what a lamp gives.
+    lamp_relief = Caustics::Scene.build do
+      background sky: false
+      camera from: [0, 0, 4], to: [0, 0, 0], fov: 40
+      map = image_texture(Tessel::Image.from_rgba(1, 1, [250, 128, 135, 255].pack("C*")))
+      mesh positions: [[-3, 0.6, 3], [3, 0.6, 3], [0, 0.6, -3]], indices: [0, 1, 2], uvs: [[0, 0], [1, 0], [0, 1]], normal_map: map, material: diffuse_light([0.7, 0.7, 0.7])
+      plane point: [0, -0.6, 0], normal: [0, 1, 0], material: lambertian([0.5, 0.6, 0.7])
+    end
+    scenes.push(patterns, images, outside, globes, coats, reliefs, globe_reliefs, lamp_relief) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
     cache = ENV["XDG_CACHE_HOME"]
     scenes.each do |scene|
       quarters = Dir.mktmpdir do |directory|
@@ -1033,6 +1049,14 @@ RSpec.describe Caustics do
     expect(normal.call(away)[2]).to be > 0
     # An image that shows one point on the whole triangle has no direction.
     expect(normal.call(right, uvs: [[0, 0]] * 4)).to eq([0, 0, 1])
+
+    # On a globe, right is east and up is north.
+    [[right, near.call(slope, 0, slope)], [up, near.call(0, slope, slope)]].each do |map, expected|
+      globe = Caustics::Scene.new
+      globe.sphere(center: [0, 0, 0], radius: 1, wrap: true, normal_map: map, material: globe.lambertian)
+      expect(globe.hit(Caustics::Ray.new(Caustics::Vec3.new(0, 0, 3), Caustics::Vec3.new(0, 0, -1)), 0.001, Float::INFINITY).normal.to_a).to expected
+    end
+    expect { scene.sphere(center: [0, 0, 0], radius: 1, material: scene.lambertian, normal_map: right) }.to raise_error(ArgumentError, /normal_map needs wrap/)
 
     points = { positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], material: scene.lambertian }
     expect { scene.mesh(**points, normal_map: right) }.to raise_error(ArgumentError, /normal_map needs uvs/)

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Make flat triangles look rough, dented, or studded with `mesh ..., normal_map:`, in all engines. Models show their normal maps too, with Riggle 0.9.0 or newer.
+- Make flat triangles and spheres look rough, dented, or studded with `mesh ..., normal_map:` and `sphere ..., wrap: true, normal_map:`, in all engines. Models show their normal maps too, with Riggle 0.9.0 or newer.
 - Prepare large meshes faster for the `:rlsl_c` and `:metal` engines. With RLSL 1.7.0, the first picture of 40,000 triangles takes about 3 seconds in place of 7.5, and half the memory.
 - Build the search tree of large meshes in less time, with the same tree.
 - Smooth with `denoise: true` in all workers. In our tests, whole renders with 8 workers and 8 samples took 34% to 55% less time. The images are the same.
