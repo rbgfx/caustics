@@ -3,7 +3,7 @@ module Caustics
 
   type vector = [Numeric, Numeric, Numeric] | Array[Numeric] | Vec3 | _Vector
   # A color, or a texture that gives a color for each point.
-  type paint = vector | _Texture | Texture | ImageTexture | NoiseTexture
+  type paint = String | vector | _Texture | Texture | ImageTexture | NoiseTexture
   type engine = :ruby | :rlsl_c | :metal
 
   # Vectors of other gems, such as Larb and Riggle.
@@ -103,7 +103,7 @@ module Caustics
     def glossy: (?paint color, ?fuzz: Numeric) -> Material
     def dielectric: (?Numeric index, ?tint: vector) -> Material
     def diffuse_light: (paint color) -> Material
-    def checker: (vector first, vector second, ?scale: Numeric) -> Texture
+    def checker: (paint first, paint second, ?scale: Numeric) -> Texture
     def image_texture: (path | Tessel::Image source, ?scale: Numeric, ?tint: vector) -> ImageTexture
     def noise_texture: (?scale: Numeric, ?seed: Integer) -> NoiseTexture
   end

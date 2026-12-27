@@ -100,6 +100,34 @@ RSpec.describe Caustics do
     expect(hit.t).to eq(2.0)
   end
 
+  it "takes colors by name, and shows them as other programs do" do
+    lamp = lambda do |color|
+      scene = Caustics::Scene.build do
+        background sky: false
+        sphere center: [0, 0, 0], radius: 9, material: diffuse_light(color)
+      end
+      Caustics.render(scene, width: 1, height: 1, spp: 1)[0, 0]
+    end
+    expect(lamp.call("tomato")).to match([be_within(1).of(255), be_within(1).of(99), be_within(1).of(71), 255])
+    expect(lamp.call("#336699")).to match([be_within(1).of(51), be_within(1).of(102), be_within(1).of(153), 255])
+
+    scene = Caustics::Scene.new
+    gold = scene.metal("gold").color.to_a
+    expect(gold).to eq(scene.metal([1.0, (215 / 255.0)**2, 0]).color.to_a)
+    expect(scene.checker("white", [0, 0, 0]).first.to_a).to eq([1, 1, 1])
+    expect(scene.background(sky: ["white", "#000"]).to_a.map(&:to_a)).to eq([[1, 1, 1], [0, 0, 0]])
+    expect { scene.lambertian("reddish") }.to raise_error(ArgumentError, /color must be/)
+  end
+
+  it "explains points and colors that are not three numbers" do
+    scene = Caustics::Scene.new
+    gray = scene.lambertian
+    expect { scene.sphere(center: [0, 1], radius: 1, material: gray) }.to raise_error(ArgumentError, "expected three numbers, as in [0, 1, -2], got [0, 1]")
+    expect { scene.lambertian(0.5) }.to raise_error(ArgumentError, /three numbers.*got 0\.5/)
+    expect { scene.camera(from: nil) }.to raise_error(ArgumentError, /three numbers.*got nil/)
+    expect { scene.plane(point: [0, "1", 0], normal: [0, 1, 0], material: gray) }.to raise_error(ArgumentError, /three numbers/)
+  end
+
   it "wraps an image around a sphere like a globe" do
     colors = Array.new(8) { |index| [index * 30, 255 - index * 30, 0, 255] }
     image = Tessel::Image.from_rgba(4, 2, colors.flatten.pack("C*"))

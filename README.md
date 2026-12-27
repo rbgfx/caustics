@@ -230,6 +230,10 @@ Such a sphere also takes a `normal_map:`, for example for mountains or craters.
 | `box center:, size:, rotation: [0, 0, 0]`, turned by degrees | `diffuse_light(color)`, a lamp | |
 | `cylinder from:, to:, radius:`, by the centers of its ends; `to_radius: 0` for a cone | | |
 
+A color is red, green, and blue light from 0 to 1, or a name or hexadecimal digits, as in
+`lambertian("tomato")` and `lambertian("#ff6347")`, for the color as other programs show it.
+Half of the light, `[0.5, 0.5, 0.5]`, looks like `"#b4b4b4"`.
+
 Leave a gap of 0.002 or more between glass and the floor below it. If both have a side at
 the same height, rounding decides which one the light meets, and the engines differ.
 
@@ -253,7 +257,7 @@ Pass a color as `sky:` for a sky that is the same everywhere, or two colors for 
 blends from straight below to straight above, for example for a sunset:
 
 ~~~ruby
-background sky: [[0.9, 0.5, 0.3], [0.1, 0.1, 0.3]]
+background sky: [[0.9, 0.5, 0.3], "midnightblue"]
 ~~~
 
 Pass a panorama as `sky:` to show it behind the scene, in mirrors, and in glass, and to

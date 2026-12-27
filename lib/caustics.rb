@@ -28,6 +28,17 @@ module Caustics
     def near_zero? = [x, y, z].all? { |value| value.abs < 1e-8 }
     def finite? = x.finite? && y.finite? && z.finite?
     def to_a = [x, y, z]
+
+    # Takes a vector, also one of another library, or an array of three numbers.
+    def self.from(value)
+      return value if value.is_a?(Vec3)
+
+      numbers = value.respond_to?(:to_a) ? value.to_a : []
+      raise ArgumentError, "expected three numbers, as in [0, 1, -2], got #{value.inspect}" unless numbers.length == 3 && numbers.all?(Numeric)
+
+      new(*numbers)
+    end
+
     def self.random(rng, min: 0.0, max: 1.0) = new(rng.rand(min...max), rng.rand(min...max), rng.rand(min...max))
     def self.random_unit(rng)
       loop do
@@ -670,7 +681,7 @@ module Caustics
     private
 
     def vec(value)
-      value.is_a?(Vec3) ? value : Vec3.new(*value)
+      Vec3.from(value)
     end
 
     def on_disk(rng)
@@ -865,31 +876,39 @@ module Caustics
       @bvh = bounded.empty? ? nil : BvhNode.new(bounded)
       @bvh_objects = @objects.dup
     end
-    def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: color.respond_to?(:value) ? color : vec(color), kind: :lambertian)
-    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz, kind: :metal)
-    def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: color.respond_to?(:value) ? color : vec(color), fuzz: fuzz)
-    def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: vec(tint), kind: :dielectric)
-    def diffuse_light(color) = Material.new(emission: color.respond_to?(:value) ? color : vec(color), kind: :light)
-    def checker(first, second, scale: 1) = Texture.new(first: vec(first), second: vec(second), scale: scale)
+    def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: paint(color), kind: :lambertian)
+    def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: paint(color), fuzz: fuzz, kind: :metal)
+    def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: paint(color), fuzz: fuzz)
+    def dielectric(index = 1.5, tint: [1, 1, 1]) = Material.new(index: index, color: paint(tint), kind: :dielectric)
+    def diffuse_light(color) = Material.new(emission: paint(color), kind: :light)
+    def checker(first, second, scale: 1) = Texture.new(first: paint(first), second: paint(second), scale: scale)
     def image_texture(source, scale: 1, tint: [1, 1, 1])
-      return ImageTexture.new(image: source, scale: scale, tint: vec(tint)) if source.is_a?(Tessel::Image)
+      return ImageTexture.new(image: source, scale: scale, tint: paint(tint)) if source.is_a?(Tessel::Image)
 
-      ImageTexture.from_file(source, scale: scale, tint: vec(tint))
+      ImageTexture.from_file(source, scale: scale, tint: paint(tint))
     end
     def noise_texture(scale: 1, seed: 42) = NoiseTexture.new(scale: scale, seed: seed)
 
     private
 
+    # Textures stay as they are. Strings name a color as it looks in the image, which holds the square root of the light.
+    def paint(color)
+      return color if color.respond_to?(:value)
+      return vec(color) unless color.is_a?(String)
+
+      vec(Tessel::Color.pack(color).bytes.first(3).map { |byte| (byte / 255.0)**2 })
+    end
+
     def gradient(sky)
-      color = ->(value) { value.is_a?(Vec3) || (value.is_a?(Array) && value.length == 3 && value.all?(Numeric)) }
+      color = ->(value) { value.is_a?(Vec3) || value.is_a?(String) || (value.is_a?(Array) && value.length == 3 && value.all?(Numeric)) }
       colors = color.call(sky) ? [sky, sky] : sky
-      return Gradient.new(*colors.map { |value| vec(value) }) if colors.length == 2 && colors.all?(&color)
+      return Gradient.new(*colors.map { |value| paint(value) }) if colors.length == 2 && colors.all?(&color)
 
       raise ArgumentError, "sky must be a color, as in [0.5, 0.7, 1.0], or two colors, below and above"
     end
 
     def vec(value)
-      value.is_a?(Vec3) ? value : Vec3.new(*value)
+      Vec3.from(value)
     end
 
     def load_model(path)
@@ -2597,7 +2616,7 @@ module Caustics
   end
 
   def vec(value)
-    value.is_a?(Vec3) ? value : Vec3.new(*value)
+    Vec3.from(value)
   end
   private_class_method :vec
 end
