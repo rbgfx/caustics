@@ -234,7 +234,8 @@ A color is red, green, and blue light from 0 to 1, or a name or hexadecimal digi
 `lambertian("tomato")` and `lambertian("#ff6347")`, for the color as other programs show it.
 Half of the light, `[0.5, 0.5, 0.5]`, looks like `"#b4b4b4"`.
 
-Leave a gap of 0.002 or more between glass and the floor below it. If both have a side at
+Leave a gap of 0.002 or more between glass and the floor below it. If the camera is closer than 1
+to its target, the gap can shrink with this distance. If both have a side at
 the same height, rounding decides which one the light meets, and the engines differ.
 
 The sky lights a scene by default. Turn it off to light a room with lamps, as

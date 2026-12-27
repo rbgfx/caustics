@@ -623,7 +623,8 @@ module Caustics
   end
 
   class Camera
-    attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius, :exposure
+    # A ray that starts at a surface misses this much of its way, so that rounding cannot make it hit the same surface again.
+    attr_reader :origin, :horizontal, :vertical, :lower_left, :right, :up, :lens_radius, :exposure, :gap
     def initialize(from: [13, 2, 3], to: [0, 0, 0], up: nil, fov: 20, aspect: nil, aperture: 0, focus_distance: 10, exposure: 1)
       @origin = vec(from)
       raise ArgumentError, "camera from, to and up must be finite" unless [from, to, up || [0, 1, 0]].all? { |value| vec(value).finite? }
@@ -647,6 +648,8 @@ module Caustics
       @exposure = exposure
       @right, @up, @forward = right, right.cross(forward), forward
       @target = vec(to)
+      # A model in meters can be as small as a coin, and is seen from close by.
+      @gap = 0.001 * [(@target - @origin).length, 1.0].min
       frame(aspect)
     end
 
@@ -1336,11 +1339,12 @@ module Caustics
       point, normal = shape.lamp_point(hit.point, first, second)
       path = point - hit.point
       distance = path.length
-      return if distance <= 0.002
+      gap = scene.camera.gap
+      return if distance <= 2 * gap
 
       direction = path / distance
       scattered = Lamps.diffuse_density(hit.normal, direction)
-      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), 0.001, distance - 0.001)
+      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), gap, distance - gap)
 
       shape.material.emission * (scattered / (scattered + density(shape, normal.dot(direction), distance)))
     end
@@ -1368,7 +1372,7 @@ module Caustics
     def sky_light(hit, scene, first, second, choice)
       direction = @glare.direction(first, second, choice)
       scattered = Lamps.diffuse_density(hit.normal, direction)
-      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), 0.001, Float::INFINITY)
+      return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), scene.camera.gap, Float::INFINITY)
 
       scene.sky.toward(direction) * sky_share(direction, scattered)
     end
@@ -1434,8 +1438,9 @@ module Caustics
       diffuse_surfaces = 0
       gathered = Vec3.new
       scattered_density = nil
+      gap = scene.camera.gap
       depth.times do |bounce|
-        hit = scene.hit(ray, 0.001, Float::INFINITY)
+        hit = scene.hit(ray, gap, Float::INFINITY)
         unless hit
           light = attenuation * background(ray, scene)
           record&.see(light)
@@ -1659,7 +1664,7 @@ module Caustics
           *lens(camera, view),
           "  ray_direction = #{view[:view_corner]} + #{view[:view_across]} * sample_u + #{view[:view_upward]} * sample_v - ray_origin",
           "  throughput = vec3(1.0, 1.0, 1.0)",
-          "  nearest = 0.001",
+          "  nearest = #{float(camera.gap)}",
           *(["  scatter_density = -1.0", "  aiming = false", "  lamp_limit = 0.0", "  lamp_light = vec3(0.0, 0.0, 0.0)", "  scattered = vec3(0.0, 0.0, 0.0)"] if lamps),
           *("  diffuse_surfaces = 0" if lamps && clamp),
           "  while depth < uniforms.max_depth",
@@ -1714,7 +1719,7 @@ module Caustics
           "      scatter_radius = sqrt(max(1.0 - scatter_z * scatter_z, 0.0))",
           "      scatter = vec3(cos(scatter_angle) * scatter_radius, sin(scatter_angle) * scatter_radius, scatter_z)",
           # A 32-bit float has about seven digits, so points with large coordinates miss their surface by more.
-          "      nearest = max(0.001, (length(ray_origin) + length(hit_point)) * 0.000001)",
+          "      nearest = max(#{float(camera.gap)}, (length(ray_origin) + length(hit_point)) * 0.000001)",
           "      ray_origin = hit_point",
           *("      scatter_density = -1.0" if lamps),
           *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp, sky, images) : []),

@@ -145,6 +145,23 @@ RSpec.describe Caustics do
     expect { scene.plane(point: [0, "1", 0], normal: [0, 1, 0], material: gray) }.to raise_error(ArgumentError, /three numbers/)
   end
 
+  it "renders a scene as small as a coin like a large one" do
+    scene = lambda do |size|
+      Caustics::Scene.build do
+        camera from: [0, 1.5 * size, 4 * size], to: [0, 0.6 * size, 0], fov: 45
+        background sky: false
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian
+        sphere center: [-0.6 * size, 0.5 * size, 0], radius: 0.5 * size, material: dielectric
+        sphere center: [0.6 * size, 0.5 * size, 0], radius: 0.5 * size, material: lambertian("tomato")
+        quad a: [-size, 3 * size, -size], b: [size, 3 * size, -size], c: [size, 3 * size, size], d: [-size, 3 * size, size], material: diffuse_light([8, 8, 8])
+      end
+    end
+    %i[ruby rlsl_c].each do |engine|
+      large, small = [1.0, 0.001].map { |size| Caustics.render(scene.call(size), width: 24, height: 16, spp: 8, engine: engine).bytes.bytes }
+      expect(large.zip(small).sum { |first, second| (first - second).abs }.fdiv(large.length)).to be < 1
+    end
+  end
+
   it "wraps an image around a sphere like a globe" do
     colors = Array.new(8) { |index| [index * 30, 255 - index * 30, 0, 255] }
     image = Tessel::Image.from_rgba(4, 2, colors.flatten.pack("C*"))
