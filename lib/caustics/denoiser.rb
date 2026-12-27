@@ -60,8 +60,8 @@ module Caustics
     DARKEST = 0.01
     private_constant :PASSES, :KERNEL, :LIGHT, :NORMAL, :COLOR, :DISTANCE, :DARKEST
 
-    def initialize(data, width, height)
-      @width, @height = width, height
+    def initialize(data, width, height, workers: 1)
+      @width, @height, @workers = width, height, [workers, height].min
       @red, @green, @blue, *surface, @variance = data.unpack("e*").each_slice(Record::FIELDS).to_a.transpose
       @surface = surface
     end
@@ -80,15 +80,47 @@ module Caustics
     private
 
     def smooth(light, variance, step)
+      spread = blur(variance)
+      return smooth_rows(0...@height, light, variance, spread, step) if @workers == 1
+
+      children = Array.new(@workers) do |index|
+        rows = (@height * index / @workers)...(@height * (index + 1) / @workers)
+        reader, writer = IO.pipe(binmode: true)
+        pid = Process.fork do
+          reader.close
+          writer.write(smooth_rows(rows, light, variance, spread, step).flatten(1).pack("E*"))
+          writer.close
+          exit! 0
+        rescue StandardError
+          exit! 1
+        end
+        writer.close
+        [reader, pid, rows.size * @width]
+      end
+      parts = children.map do |reader, _pid, pixels|
+        data = reader.read
+        raise Error, "denoise worker failed" unless data.bytesize == pixels * 4 * 8
+
+        data.unpack("E*").each_slice(pixels).to_a
+      end
+      parts.transpose.map { |channel| channel.flatten(1) }
+    ensure
+      children&.each do |reader, pid, _pixels|
+        reader.close
+        Process.waitpid(pid)
+      end
+    end
+
+    # Returns the red, green, and blue light and the variance of the pixels in some rows.
+    def smooth_rows(rows, light, variance, spread, step)
       red, green, blue = light
       albedo_red, albedo_green, albedo_blue, normal_x, normal_y, normal_z, distances = @surface
-      spread = blur(variance)
-      results = Array.new(4) { Array.new(variance.length) }
+      results = Array.new(4) { [] }
       taps = [*-2..2].product([*-2..2]).reject { |down, across| down.zero? && across.zero? }
       normal_scale = 1.0 / (NORMAL * NORMAL)
       color_scale = 1.0 / (COLOR * COLOR)
-      pixel = 0
-      @height.times do |y|
+      pixel = rows.begin * @width
+      rows.each do |y|
         @width.times do |x|
           r, g, b = red[pixel], green[pixel], blue[pixel]
           brightness = (r + g + b) / 3
@@ -121,8 +153,10 @@ module Caustics
             sum_blue += b * weight
             sum_variance += variance[other] * weight * weight
           end
-          results[0][pixel], results[1][pixel], results[2][pixel] = sum_red / total, sum_green / total, sum_blue / total
-          results[3][pixel] = sum_variance / (total * total)
+          results[0] << sum_red / total
+          results[1] << sum_green / total
+          results[2] << sum_blue / total
+          results[3] << sum_variance / (total * total)
           pixel += 1
         end
       end

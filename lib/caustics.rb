@@ -1280,8 +1280,8 @@ module Caustics
     end
 
     # Makes an image from all rows of #render_rows.
-    def image(data, width, height, denoise)
-      data = Denoiser.new(data, width, height).pixels.map { |color| encode(color) }.join if denoise
+    def image(data, width, height, denoise, workers: 1)
+      data = Denoiser.new(data, width, height, workers: workers).pixels.map { |color| encode(color) }.join if denoise
       Tessel::Image.from_rgba(width, height, data)
     end
 
@@ -1462,7 +1462,7 @@ module Caustics
           raise Error, "render worker failed" unless status.success? && bytes.bytesize == range.size * row_size
         end
         data = Array.new(height) { |y| parts[y % count].byteslice(y / count * row_size, row_size) }.join
-        Renderer.image(data, width, height, denoise)
+        Renderer.image(data, width, height, denoise, workers: count)
       ensure
         children&.each do |reader, pid, _range|
           reader.close unless reader.closed?
