@@ -41,6 +41,7 @@ parser = OptionParser.new do |options|
   options.on("--turntable N", Integer, "Go around the scene once in N frames of a .gif or .apng file") { |value| turntable = value }
 end
 begin
+  ARGV[0] = "--help" if ARGV.first == "help"
   parser.parse!(ARGV)
 rescue OptionParser::ParseError => error
   abort "caustics: #{error.message}"

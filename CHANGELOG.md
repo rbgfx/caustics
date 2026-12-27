@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Print the help with `caustics help` too, as the other commands of rbgfx do.
 - Take the names and the hexadecimal digits of colors in materials, lamps, tints, and skies, as in `metal("gold")`. A material with such a string was black.
 - Explain surfaces such as `lambertian([255, 0, 0])`, whose numbers go from 0 to 1. They reflected 255 times the light.
 - Take objects with a `to_image` method, such as sketches of Gesso, in `image_texture` and as the sky.

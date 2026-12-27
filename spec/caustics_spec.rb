@@ -91,6 +91,7 @@ RSpec.describe Caustics do
     expect(status.success?).to be(true)
     expect(help).to include("--size", "--max-depth", "--engine")
     expect(run.call("--version").first).to include(Caustics::VERSION)
+    expect(run.call("help")).to eq(run.call("--help"))
   end
 
   it "computes sphere hits" do
