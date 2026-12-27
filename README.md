@@ -309,9 +309,9 @@ spheres, planes, and triangles that emit light. Every material, texture, and cam
 works, and so do models with their textures. The engines converge to the image of the Ruby
 engine and need about as many samples, but draw different random numbers.
 
-The example above takes two to three seconds, or a fifth of the time of the Ruby engine with
-16 samples. Preparing a mesh takes time before the first sample: about one second for
-2,000 triangles and five seconds for 10,000. The Metal engine requires a Metal-capable macOS
+The last example takes less than a second on a Mac with 12 processors. In that time, the Ruby
+engine draws 16 samples instead of 256. Preparing a mesh takes time before the first sample:
+about one second for 2,000 triangles and two seconds for 10,000. The Metal engine requires a Metal-capable macOS
 host and reads up to 16 images. A panorama with bright parts counts as three. A material or texture class of your own raises
 `Caustics::UnsupportedError`.
 
