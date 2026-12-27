@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.0] - 2026-12-28
 
 - Render scenes that are only millimeters wide or smaller, such as models in meters of small things. Objects vanished there, and glass was full of noise with the shader engines.
 - Print the help with `caustics help` too, as the other commands of rbgfx do.
