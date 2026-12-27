@@ -116,7 +116,19 @@ RSpec.describe Caustics do
     expect(gold).to eq(scene.metal([1.0, (215 / 255.0)**2, 0]).color.to_a)
     expect(scene.checker("white", [0, 0, 0]).first.to_a).to eq([1, 1, 1])
     expect(scene.background(sky: ["white", "#000"]).to_a.map(&:to_a)).to eq([[1, 1, 1], [0, 0, 0]])
+    expect(scene.background(sky: "white").to_a.map(&:to_a)).to eq([[1, 1, 1], [1, 1, 1]])
     expect { scene.lambertian("reddish") }.to raise_error(ArgumentError, /color must be/)
+    expect { scene.background(sky: "reddish") }.to raise_error(ArgumentError, /color must be/)
+    expect { scene.background(sky: "missing.png") }.to raise_error(Errno::ENOENT)
+    expect { scene.lambertian("wood.png") }.to raise_error(ArgumentError, 'wood.png is not a color; use image_texture("wood.png") for an image')
+  end
+
+  it "takes objects with to_image as textures" do
+    image = Tessel::Image.new(2, 2, fill: "#ff0000")
+    drawing = Struct.new(:to_image).new(image)
+    scene = Caustics::Scene.new
+    expect(scene.image_texture(drawing).image).to eq(image)
+    expect(scene.background(sky: drawing).image).to eq(image)
   end
 
   it "explains points and colors that are not three numbers" do

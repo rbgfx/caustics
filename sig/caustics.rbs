@@ -104,7 +104,7 @@ module Caustics
     def dielectric: (?Numeric index, ?tint: vector) -> Material
     def diffuse_light: (paint color) -> Material
     def checker: (paint first, paint second, ?scale: Numeric) -> Texture
-    def image_texture: (path | Tessel::Image source, ?scale: Numeric, ?tint: vector) -> ImageTexture
+    def image_texture: (untyped source, ?scale: Numeric, ?tint: vector) -> ImageTexture
     def noise_texture: (?scale: Numeric, ?seed: Integer) -> NoiseTexture
   end
 end

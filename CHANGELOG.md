@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- Take the names and the hexadecimal digits of colors in materials, lamps, tints, and two-color skies, as in `metal("gold")`. A material with such a string was black.
+- Take the names and the hexadecimal digits of colors in materials, lamps, tints, and skies, as in `metal("gold")`. A material with such a string was black.
+- Take objects with a `to_image` method, such as sketches of Gesso, in `image_texture` and as the sky.
 - Explain points and colors that are not three numbers. Missing numbers counted as 0.
 - Make flat triangles and spheres look rough, dented, or studded with `mesh ..., normal_map:` and `sphere ..., wrap: true, normal_map:`, in all engines. Models show their normal maps too, with Riggle 0.9.0 or newer.
 - Prepare large meshes faster for the `:rlsl_c` and `:metal` engines. With RLSL 1.7.0, the first picture of 40,000 triangles takes about 3 seconds in place of 7.5, and half the memory.

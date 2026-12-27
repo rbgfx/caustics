@@ -738,9 +738,11 @@ module Caustics
       @camera = Camera.new(**options)
     end
     # Accepts true, false, a color, the two colors below and above, or a panorama as a path, an image, or an image texture.
+    # A string without an extension is a color, unless a file has this name.
     def background(sky: true)
       @sky = case sky
-             when String, Tessel::Image, ->(source) { source.respond_to?(:to_path) } then image_texture(sky)
+             when ->(value) { value.is_a?(String) && File.extname(value).empty? && !File.file?(value) } then gradient(sky)
+             when String, Tessel::Image, ->(source) { source.respond_to?(:to_path) || source.respond_to?(:to_image) } then image_texture(sky)
              when Vec3, Array then gradient(sky)
              else sky
              end
@@ -883,6 +885,7 @@ module Caustics
     def diffuse_light(color) = Material.new(emission: paint(color), kind: :light)
     def checker(first, second, scale: 1) = Texture.new(first: paint(first), second: paint(second), scale: scale)
     def image_texture(source, scale: 1, tint: [1, 1, 1])
+      source = source.to_image if !source.is_a?(Tessel::Image) && source.respond_to?(:to_image)
       return ImageTexture.new(image: source, scale: scale, tint: paint(tint)) if source.is_a?(Tessel::Image)
 
       ImageTexture.from_file(source, scale: scale, tint: paint(tint))
@@ -895,6 +898,7 @@ module Caustics
     def paint(color)
       return color if color.respond_to?(:value)
       return vec(color) unless color.is_a?(String)
+      raise ArgumentError, "#{color} is not a color; use image_texture(#{color.inspect}) for an image" unless File.extname(color).empty?
 
       vec(Tessel::Color.pack(color).bytes.first(3).map { |byte| (byte / 255.0)**2 })
     end
