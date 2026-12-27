@@ -2434,7 +2434,7 @@ module Caustics
     raise ArgumentError, "clamp must be positive and finite" unless clamp.nil? || (clamp.positive? && clamp.finite?)
     raise ArgumentError, "progress must respond to call" if progress && !progress.respond_to?(:call)
     raise ArgumentError, "denoise needs at least 2 samples per pixel" if denoise && spp < 2
-    raise UnsupportedError, "denoise needs the :ruby engine" if denoise && engine.to_sym != :ruby
+    raise UnsupportedError, "denoise needs the :ruby engine; with a faster engine, raise spp instead" if denoise && engine.to_sym != :ruby
     case engine.to_sym
     when :ruby then Engines::Parallel.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, workers: workers, seed: seed, clamp: clamp, denoise: denoise, progress: progress)
     when :rlsl_c then Engines::RlslC.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp)

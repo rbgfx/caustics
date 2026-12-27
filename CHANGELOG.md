@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Advise more samples when `--denoise` is used with a fast engine.
 - Write the code of `caustics codegen -o -` to the standard output, and explain a file that cannot be written.
 - Let the camera go around the scene with `caustics render scene.rb --turntable 48 -o turn.gif`, and turn it with the arrow keys in `caustics preview`. `Camera#around` and `Camera#raised` do the same in Ruby.
 - Draw a scene from another side with the `:rlsl_c` and `:metal` engines without compiling again.

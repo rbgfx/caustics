@@ -65,7 +65,7 @@ RSpec.describe Caustics do
         [["render", scene, "--clamp", "0"], /--clamp must be positive/],
         [["codegen", scene, "--clamp", "2"], /--clamp is only valid with render/],
         [["bench", scene, "--denoise"], /--denoise is only valid with render/],
-        [["render", scene, "--denoise", "--engine", "rlsl_c"], /--denoise needs the ruby engine/],
+        [["render", scene, "--denoise", "--engine", "rlsl_c"], /--denoise needs the ruby engine; .*--spp/],
         [["render", scene, "--denoise", "--spp", "1"], /at least 2 samples/],
         [["render", scene, "--denoise", "--progress-gif"], /does not work with --progress-gif/],
         [["render", scene, "-o", File.join(directory, "missing", "out.png")], /output directory not found/],

@@ -61,7 +61,7 @@ abort "caustics: --clamp must be positive" if clamp && !(clamp.positive? && clam
 abort "caustics: --clamp is only valid with render" if clamp && command != "render"
 if denoise
   abort "caustics: --denoise is only valid with render" if command != "render"
-  abort "caustics: --denoise needs the ruby engine" if engines != [:ruby]
+  abort "caustics: --denoise needs the ruby engine; with a faster engine, raise --spp instead" if engines != [:ruby]
   abort "caustics: --denoise needs at least 2 samples per pixel" if spp < 2
   abort "caustics: --denoise does not work with --progress-gif" if progress_gif
 end

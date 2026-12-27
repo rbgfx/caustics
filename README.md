@@ -298,7 +298,9 @@ sharp. In our test scenes, the error was as small as that of a render with two t
 times the samples that take the same time. A room with lamps gains most, and a blurred background
 least. Noise inside of glass stays, and small shadows and faint reflections soften, so
 compare with a render that has more samples before you rely on such details. From about 256
-samples on it no longer helps. It needs the Ruby engine and at least 2 samples.
+samples on it no longer helps. It needs the Ruby engine and at least 2 samples. With the
+`:rlsl_c` and `:metal` engines, raise `spp` instead: in our tests, `:rlsl_c` rendered 256
+samples in less time than the filter alone takes, and with a smaller error.
 
 ## Engines
 
