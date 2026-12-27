@@ -1452,6 +1452,10 @@ module Caustics
     module ShaderCodegen
       # Shaders add the seed to the sample number as a 32-bit float.
       SEEDS = 65_536
+      # Multiples of these numbers, without their whole parts, spread evenly. A search found the ones that leave
+      # the smallest error in all pairs for 4 to 1024 samples, above all in the pairs that belong together.
+      STEPS = [0.1882208, 0.2786233, 0.6498008, 0.8673179, 0.5854123, 0.1073744, 0.4847858, 0.0774700].freeze
+      private_constant :STEPS
       # Up to this number, testing every triangle is faster than searching for the closest one.
       FEW_TRIANGLES = 32
       TEXTURES = [Texture, ImageTexture, NoiseTexture].freeze
@@ -1513,6 +1517,8 @@ module Caustics
           "radiance = vec3(0.0, 0.0, 0.0)",
           "while sample < uniforms.spp",
           "  depth = 0",
+          "  sample_block = floor((sample + 0.0) / 1024.0)",
+          "  sample_step = sample - sample_block * 1024.0",
           *random("  ", "jitter_x", 0),
           *random("  ", "jitter_y", 1),
           "  sample_u = (frag_coord.x + jitter_x) / resolution.x",
@@ -2142,17 +2148,31 @@ module Caustics
       private_class_method :spread
 
       # Hashes the pixel, sample, bounce, and purpose of a random number without
-      # trigonometry, whose correlated values draw lines across the image.
+      # trigonometry, whose correlated values draw lines across the image. Up to the first
+      # bounce, the numbers of the samples of a pixel are spread evenly over their range
+      # instead, which leaves less noise. They start anew after some samples, because 32-bit
+      # floats lose digits.
       def random(indent, name, purpose)
+        step = STEPS[purpose]
+        return hash(indent, name, purpose, "sample") unless step
+
+        spread = [*hash(indent, name, purpose, "sample_block"), "#{indent}#{name} = fract(#{name} + sample_step * #{float(step)})"]
+        return spread unless purpose.between?(2, 3) || purpose >= 6
+
+        ["#{indent}if depth == 0", *spread.map { |line| "  #{line}" }, "#{indent}else", *hash(indent, name, purpose, "sample").map { |line| "  #{line}" }, "#{indent}end"]
+      end
+      private_class_method :random
+
+      def hash(indent, name, purpose, sample)
         [
           "#{name}_a = fract((frag_coord.x + #{float(purpose * 101)}) * 0.1031)",
           "#{name}_b = fract((frag_coord.y + depth * 113.0) * 0.1031)",
-          "#{name}_c = fract((sample + uniforms.seed + 0.0) * 0.1031)",
+          "#{name}_c = fract((#{sample} + uniforms.seed + 0.0) * 0.1031)",
           "#{name}_d = #{name}_a * (#{name}_c + 31.32) + #{name}_b * (#{name}_b + 31.32) + #{name}_c * (#{name}_a + 31.32)",
           "#{name} = fract((#{name}_a + #{name}_b + #{name}_d * 2.0) * (#{name}_c + #{name}_d))"
         ].map { |line| indent + line }
       end
-      private_class_method :random
+      private_class_method :hash
 
       # Tells what ends a path from what only glows where a texture says so.
       def light?(material) = material.emission.is_a?(Vec3) && (material.kind == :light || material.emission.dot(material.emission).positive?)

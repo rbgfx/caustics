@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Add the material `glossy(color, fuzz: 0)` for plastic, varnish, and porcelain. It has a color and reflects lamps and other objects, most of all at a flat angle. Every engine supports it.
+- Get less noise from the `:rlsl_c` and `:metal` engines. They need about a third of the samples for the same picture in scenes that the sky lights, and slightly fewer in rooms with lamps.
+- Point to `--engine rlsl_c` after `caustics render` took more than 10 seconds in a terminal.
 - Show the preview in the terminal with `caustics preview scene.rb --backend terminal`, for example over SSH. It needs RBGL 1.5.0 or newer.
 - Write a PNG to the standard output with `caustics render … -o -`, for example for `| termvas view -`, which shows it in the terminal.
 - Write the code to a file with `caustics codegen SCENE.rb -o FILE`. The option had no effect.

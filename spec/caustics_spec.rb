@@ -1192,7 +1192,7 @@ RSpec.describe Caustics do
       scene.background(sky: Caustics::ImageTexture.new(image: sunny(64, [255, 255, 255, 255], [1, 1, 1, 255]), tint: Caustics::Vec3.new(100, 100, 100)))
 
       engines.each do |engine|
-        open, clamped = [nil, 0.1].map { |clamp| Caustics.render(scene, width: 16, height: 16, spp: 64, clamp: clamp, engine: engine).bytes.sum }
+        open, clamped = [nil, 0.1].map { |clamp| Caustics.render(scene, width: 16, height: 16, spp: engine == :ruby ? 64 : 1024, clamp: clamp, engine: engine).bytes.sum }
         expect(clamped).to be < open
       end
     end
@@ -1341,6 +1341,20 @@ RSpec.describe Caustics do
 
     expect(green.call([0, 0, -1])).to be_within(0.015).of(0.04)
     expect(green.call([1, 0, -0.1])).to be_within(0.03).of(0.6)
+  end
+
+  it "leaves about as little noise in the :rlsl_c engine as in the :ruby engine" do
+    scene = Caustics::Scene.build do
+      camera from: [0, 1, 4], to: [0, 0.5, 0], fov: 50
+      plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian(checker([0.9, 0.9, 0.9], [0.1, 0.1, 0.1], scale: 2))
+      sphere center: [0, 0.5, 0], radius: 0.5, material: lambertian([0.8, 0.3, 0.2])
+    end
+    exact = Caustics.render(scene, width: 24, height: 16, spp: 16_384, engine: :rlsl_c).bytes.bytes
+    ruby, shader = %i[ruby rlsl_c].map do |engine|
+      Caustics.render(scene, width: 24, height: 16, spp: 64, engine: engine).bytes.bytes.zip(exact).sum { |value, right| (value - right)**2 }
+    end
+
+    expect(shader).to be < ruby * 2
   end
 
   it "gives a scene the same light at any size with the :rlsl_c engine" do

@@ -307,7 +307,7 @@ The <code>:rlsl_c</code> and <code>:metal</code> engines support meshes, triangl
 quads, with smooth normals, vertex colors, and opacity, and up to 500
 spheres, planes, and triangles that emit light. Every material, texture, and camera option
 works, and so do models with their textures. The engines converge to the image of the Ruby
-engine, but draw different random numbers and need somewhat more samples.
+engine and need about as many samples, but draw different random numbers.
 
 The example above takes two to three seconds, or a fifth of the time of the Ruby engine with
 16 samples. Preparing a mesh takes time before the first sample: about one second for

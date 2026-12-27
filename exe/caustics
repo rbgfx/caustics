@@ -123,6 +123,9 @@ begin
       output == "-" ? $stdout.binmode.write(Tessel::PNG.encode(image)) : image.write(output)
     end
     puts output unless output == "-"
+    if engines == [:ruby] && !denoise && $stderr.tty? && clock.call - started > 10
+      warn "caustics: --engine rlsl_c is often many times faster; it needs a C compiler and the rlsl gem"
+    end
   when "bench"
     results = Caustics.benchmark(scene, engines: engines, width: size[0], height: size[1], spp: spp, max_depth: max_depth)
     baseline = results[:ruby] || results.values.first
