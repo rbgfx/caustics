@@ -192,7 +192,8 @@ leaves out of the triangles.
 `normal_map:` takes an image texture that tilts the surface at each point, so that a flat wall
 shows its bricks. The red, green, and blue of each pixel tell how far the surface faces to the
 right of the image, to its top, and away from the wall, as in glTF. It works with every material
-and needs `uvs:`. `NormalMap` makes the bumps weaker, stronger, or, below zero, into dents:
+and needs `uvs:`. `retouch bricks.png normalmap` of [Retouch](https://github.com/rbgfx/retouch) makes
+such an image from a picture of heights. `NormalMap` makes the bumps weaker, stronger, or, below zero, into dents:
 
 ~~~ruby
 bumps = scene.image_texture("bricks_normal.png")
