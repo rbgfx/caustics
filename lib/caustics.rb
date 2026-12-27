@@ -218,7 +218,15 @@ module Caustics
       count = sorted.length
       left, = grow(sorted)
       right, = grow(sorted.reverse)
-      size = (1...count).min_by { |first| [left[first - 1] * first + right[count - first - 1] * (count - first), (first * 2 - count).abs] }
+      # Of equal areas, the most even halves win.
+      size = smallest = nil
+      (1...count).each do |first|
+        area = left[first - 1] * first + right[count - first - 1] * (count - first)
+        next if smallest && (area > smallest || (area == smallest && (first * 2 - count).abs >= (size * 2 - count).abs))
+
+        smallest = area
+        size = first
+      end
       [sorted.take(size), sorted.drop(size)]
     end
 
