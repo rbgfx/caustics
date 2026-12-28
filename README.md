@@ -322,6 +322,25 @@ samples for the same noise, but is 4.5% darker. The bright spot below a glass ba
 disappears. Direct light and lamps that the camera sees in a mirror keep their brightness.
 A lower limit removes more. Leave it out for a final image.
 
+### Motion blur
+
+`Accumulator` averages the light of images. With pictures of several moments, things that move are blurred, as
+in a photo with a long exposure. This works for all shapes and for the camera:
+
+~~~ruby
+pictures = Caustics::Accumulator.new(320, 180)
+images = 16.times.map do |step|
+  scene = Caustics::Scene.build do
+    camera from: [0, 1, 6], to: [0, 0.6, 0], fov: 35
+    plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian("#8d99ae")
+    sphere center: [-1.2, 0.6, 0], radius: 0.6, material: metal("gold")
+    sphere center: [0.8 + step * 0.05, 0.6, 0], radius: 0.6, material: lambertian("tomato")
+  end
+  pictures.add(Caustics.render(scene, width: 320, height: 180, spp: 8, workers: 4, seed: step))
+end
+images.last.write("blur.png")
+~~~
+
 ### Smoother images from few samples
 
 Pass `denoise: true`, or `--denoise` on the command line, to smooth the noise that is left:
