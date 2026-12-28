@@ -1550,19 +1550,26 @@ module Caustics
       @width, @height = Integer(width), Integer(height)
       raise ArgumentError, "accumulator dimensions must be positive" unless @width.positive? && @height.positive?
 
-      @sums = Array.new(@width * @height * 4, 0.0)
+      @sums = Array.new(@width * @height * 3, 0.0)
       @samples = 0
     end
 
     def add(image)
       raise ArgumentError, "accumulator image dimensions do not match" unless image.width == @width && image.height == @height
 
-      image.bytes.each_byte.with_index { |byte, index| @sums[index] += LIGHT[byte] }
+      bytes = image.bytes
+      sums = @sums
       @samples += 1
-      share = 1.0 / @samples
-      average = @sums.map { |sum| (Math.sqrt(sum * share) * 255.999).to_i }.pack("C*")
-      3.step(average.bytesize - 1, 4) { |alpha| average.setbyte(alpha, 255) }
-      Tessel::Image.from_rgba(@width, @height, average)
+      share = 255.999**2 / @samples
+      pixels = Array.new(@width * @height) do |pixel|
+        sum = pixel * 3
+        byte = pixel * 4
+        red = sums[sum] += LIGHT[bytes.getbyte(byte)]
+        green = sums[sum + 1] += LIGHT[bytes.getbyte(byte + 1)]
+        blue = sums[sum + 2] += LIGHT[bytes.getbyte(byte + 2)]
+        (Math.sqrt(red * share).to_i << 24) | (Math.sqrt(green * share).to_i << 16) | (Math.sqrt(blue * share).to_i << 8) | 255
+      end
+      Tessel::Image.from_rgba(@width, @height, pixels.pack("N*"))
     end
   end
 
