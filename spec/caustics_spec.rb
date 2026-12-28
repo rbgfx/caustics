@@ -1144,9 +1144,16 @@ RSpec.describe Caustics do
       plane point: [0, -0.6, 0], normal: [0, 1, 0], material: lambertian([0.5, 0.6, 0.7])
     end
     scenes.push(patterns, images, outside, globes, coats, reliefs, globe_reliefs, lamp_relief) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
-    shaded = at_once(scenes) { |scene| Caustics.render(scene, width: 16, height: 16, spp: 512, engine: :rlsl_c) }
-    scenes.zip(shaded) do |scene, shader|
-      quarters = [Caustics.render(scene, width: 16, height: 16, spp: 64, workers: 4), shader].map do |image|
+    # Each process compiles one shader for the cache. Threads must not compile at the same time with RLSL 1.7 and older.
+    scenes.map do |scene|
+      fork do
+        Caustics.render(scene, width: 16, height: 16, spp: 1, engine: :rlsl_c)
+      ensure
+        exit!
+      end
+    end.each { |pid| Process.wait(pid) }
+    scenes.each do |scene|
+      quarters = [Caustics.render(scene, width: 16, height: 16, spp: 64, workers: 4), Caustics.render(scene, width: 16, height: 16, spp: 512, engine: :rlsl_c)].map do |image|
         rows = image.bytes.bytes.each_slice(4).each_slice(16).each_slice(8).flat_map { |half| [half.flat_map { |row| row.first(8) }, half.flat_map { |row| row.last(8) }] }
         rows.flat_map { |quarter| quarter.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) } }
       end
