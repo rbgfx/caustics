@@ -167,6 +167,11 @@ RSpec.describe Caustics do
     end
   end
 
+  it "renders with several workers in programs that convert what they read, as Rails does" do
+    script = 'require "caustics"; print Caustics.render(Caustics::Scene.new, width: 4, height: 4, workers: 2) == Caustics.render(Caustics::Scene.new, width: 4, height: 4)'
+    expect(Open3.capture2e(RbConfig.ruby, "-EUTF-8:UTF-8", "-I#{File.expand_path("../lib", __dir__)}", "-e", script)).to match(["true", be_success])
+  end
+
   it "takes the triangles of a mesh as one list or as groups of three" do
     build = lambda do |indices|
       Caustics::Scene.build { mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: indices, material: lambertian }.objects.map { |triangle| [triangle.a, triangle.b, triangle.c].map(&:to_a) }

@@ -1574,7 +1574,7 @@ module Caustics
         jobs = Array.new(count) { |first| (first...height).step(count) }
         children = []
         jobs.each do |range|
-          reader, writer = IO.pipe
+          reader, writer = IO.pipe(binmode: true)
           pid = Process.fork do
             reader.close
             writer.sync = true
