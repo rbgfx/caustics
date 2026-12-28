@@ -2504,6 +2504,8 @@ module Caustics
         # It also writes blue first, while images start with red.
         builder.fragment_source("#{fragment}.zyx * #{(255.999 / 255).round(9)}")
         builder.compile_and_load.tap { |shader| @last = [source, shader] }
+      rescue RLSL::CompilationError => error
+        raise UnsupportedError, "the :rlsl_c engine cannot compile the scene, but the :ruby engine needs no compiler: #{error.message}"
       end
       private_class_method :shader
     end

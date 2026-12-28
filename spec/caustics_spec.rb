@@ -145,6 +145,14 @@ RSpec.describe Caustics do
     expect { scene.plane(point: [0, "1", 0], normal: [0, 1, 0], material: gray) }.to raise_error(ArgumentError, /three numbers/)
   end
 
+  it "explains that a shader does not compile" do
+    require "rlsl"
+    allow_any_instance_of(RLSL::ShaderBuilder).to receive(:compile_and_load).and_raise(RLSL::CompilationError, "install make")
+    scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 0.123, material: lambertian }
+    expect { Caustics.render(scene, width: 1, height: 1, engine: :rlsl_c) }
+      .to raise_error(Caustics::UnsupportedError, "the :rlsl_c engine cannot compile the scene, but the :ruby engine needs no compiler: install make")
+  end
+
   it "renders a scene as small as a coin like a large one" do
     scene = lambda do |size|
       Caustics::Scene.build do

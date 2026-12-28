@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Say in one line that the `:rlsl_c` engine needs a C compiler. The command printed a backtrace.
+
 ## [0.10.0] - 2026-12-28
 
 - Render scenes that are only millimeters wide or smaller, such as models in meters of small things. Objects vanished there, and glass was full of noise with the shader engines.
