@@ -7,6 +7,18 @@ require "tmpdir"
 require "flipbook"
 
 RSpec.describe Caustics do
+  it "catches all of its errors by their base class" do
+    [Caustics::UnsupportedError].each do |kind|
+      caught = begin
+        raise kind, "message"
+      rescue Caustics::Error => error
+        error
+      end
+      expect(caught).to be_a(kind).and be_a(ArgumentError)
+    end
+    expect(Caustics::Error === ArgumentError.new).to be(false)
+  end
+
   it "has a version number" do
     expect(Caustics::VERSION).not_to be nil
   end

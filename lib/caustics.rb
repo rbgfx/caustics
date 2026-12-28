@@ -6,7 +6,10 @@ require_relative "caustics/version"
 require_relative "caustics/denoiser"
 
 module Caustics
-  class Error < StandardError; end
+  class Error < StandardError
+    # These errors are kinds of ArgumentError, and `rescue Error` catches them too.
+    def self.===(error) = super || (equal?(Error) && UnsupportedError === error)
+  end
   class UnsupportedError < ArgumentError; end
 
   class Vec3
