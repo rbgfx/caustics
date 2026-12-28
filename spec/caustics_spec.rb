@@ -145,6 +145,48 @@ RSpec.describe Caustics do
     expect { scene.plane(point: [0, "1", 0], normal: [0, 1, 0], material: gray) }.to raise_error(ArgumentError, /three numbers/)
   end
 
+  it "hides things in fog with their distance, but not inside of glass" do
+    draw = lambda do |engine, color: "white", &shapes|
+      scene = Caustics::Scene.build { camera from: [0, 0, 0], to: [0, 0, -1], fov: 0.1 }
+      scene.fog color, visibility: 10
+      scene.instance_eval(&shapes) if shapes
+      (Caustics.render(scene, width: 1, height: 1, spp: 4, max_depth: 8, engine: engine)[0, 0].first / 255.0)**2
+    end
+    %i[ruby rlsl_c].each do |engine|
+      expect(draw.call(engine)).to be > 0.98
+      [1, 5, 10].each do |distance|
+        light = draw.call(engine) { plane point: [0, 0, -distance], normal: [0, 0, 1], material: lambertian([0, 0, 0]) }
+        expect(light).to be_within(0.01).of(1 - 0.05**(distance / 10.0))
+      end
+      # A ball that does not bend the light, 6 wide, in front of a lamp that is 10 away.
+      through = draw.call(engine, color: "black") do
+        sphere center: [0, 0, -5], radius: 3, material: dielectric(1)
+        plane point: [0, 0, -10], normal: [0, 0, 1], material: diffuse_light([1, 1, 1])
+      end
+      expect(through).to be_within(0.01).of(0.05**0.4)
+    end
+  end
+
+  it "takes the triangles of a mesh as one list or as groups of three" do
+    build = lambda do |indices|
+      Caustics::Scene.build { mesh positions: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], indices: indices, material: lambertian }.objects.map { |triangle| [triangle.a, triangle.b, triangle.c].map(&:to_a) }
+    end
+    expect(build.call([[0, 1, 2], [0, 2, 3]])).to eq(build.call([0, 1, 2, 0, 2, 3]))
+    expect { build.call([[0, 1, 2, 3]]) }.to raise_error(ArgumentError, /three indices each/)
+    expect { build.call([[0, 1, 4]]) }.to raise_error(ArgumentError, "mesh index out of range: 4, with 4 positions")
+    expect { build.call([0, 1, nil]) }.to raise_error(ArgumentError, /out of range: nil/)
+  end
+
+  it "takes a color and a distance for fog" do
+    scene = Caustics::Scene.new
+    expect(scene.fog).to be_nil
+    scene.fog visibility: 5
+    expect(scene.fog.left(5)).to be_within(1e-9).of(0.05)
+    [["red"], ["red", { visibility: 0 }], ["red", { visibility: "far" }], [Caustics::Scene.new.checker("red", "blue"), { visibility: 1 }]].each do |color, options|
+      expect { scene.fog(color, **options.to_h) }.to raise_error(ArgumentError, /fog needs/)
+    end
+  end
+
   it "explains that a shader does not compile" do
     require "rlsl"
     allow_any_instance_of(RLSL::ShaderBuilder).to receive(:compile_and_load).and_raise(RLSL::CompilationError, "install make")
@@ -814,6 +856,23 @@ RSpec.describe Caustics do
       images = %i[ruby rlsl_c].product([nil, 0.01]).map { |engine, clamp| Caustics.render(scene, width: 1, height: 1, engine: engine, clamp: clamp)[0, 0].first }
 
       expect(images).to all(be_within(1).of(180))
+    end
+
+    it "loses the light of lamps in fog" do
+      %i[ruby rlsl_c].each do |engine|
+        clear, foggy = [false, true].map do |fog|
+          scene = Caustics::Scene.build do
+            camera from: [0, 1, 0.001], to: [0, 0, 0], fov: 0.1
+            background sky: false
+            fog "black", visibility: 20 if fog
+            plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.5, 0.5, 0.5])
+            sphere center: [0, 10, 0], radius: 0.1, material: diffuse_light([4000, 4000, 4000])
+          end
+          Caustics.render(scene, width: 1, height: 1, spp: 64, engine: engine)[0, 0].first
+        end
+        # The light travels 10 from the lamp to the floor and 1 to the camera.
+        expect((foggy / clear.to_f)**2).to be_within(0.02).of(0.05**(11 / 20.0))
+      end
     end
 
     it "rejects a clamp that would remove all light" do

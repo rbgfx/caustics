@@ -87,6 +87,8 @@ module Caustics
     # Sets the camera, or returns it.
     def camera: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> Camera
     def background: (?sky: untyped) -> untyped
+    # Sets the fog, or returns it.
+    def fog: (?(String | Symbol | vector)? color, ?visibility: Numeric?) -> untyped
 
     def sphere: (center: vector, radius: Numeric, material: Material, ?wrap: bool, ?rotation: vector, ?normal_map: ImageTexture | NormalMap) -> untyped
     def plane: (point: vector, normal: vector, material: Material) -> untyped
@@ -94,7 +96,7 @@ module Caustics
     def quad: (a: vector, b: vector, c: vector, d: vector, material: Material) -> untyped
     def box: (center: vector, size: Numeric | vector, material: Material, ?rotation: vector) -> untyped
     def cylinder: (from: vector, to: vector, radius: Numeric, material: Material, ?to_radius: Numeric) -> untyped
-    def mesh: (positions: Array[vector], indices: Array[Integer], material: Material, ?normals: untyped, ?uvs: untyped, ?colors: untyped, ?opacity: untyped, ?normal_map: ImageTexture | NormalMap) -> untyped
+    def mesh: (positions: Array[vector], indices: Array[Integer] | Array[[Integer, Integer, Integer]], material: Material, ?normals: untyped, ?uvs: untyped, ?colors: untyped, ?opacity: untyped, ?normal_map: ImageTexture | NormalMap) -> untyped
     # Takes the path of a model or a scene of Riggle.
     def model: (untyped source, ?material: Material?, ?position: vector, ?rotation: vector, ?scale: Numeric) -> untyped
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Hide distant things in fog with `fog "#d7dee4", visibility: 14`, in all engines.
+- Take the indices of a `mesh` as a list of triangles too, as in `[[0, 1, 2], [0, 2, 3]]`, as Riggle does.
 - Say in one line that the `:rlsl_c` engine needs a C compiler. The command printed a backtrace.
 
 ## [0.10.0] - 2026-12-28

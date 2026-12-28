@@ -715,9 +715,15 @@ module Caustics
   end
   Gradient::DAYLIGHT = Gradient.new(Vec3.new(1.0, 1.0, 1.0), Vec3.new(0.5, 0.7, 1.0)).freeze
 
+  # Fills the whole scene, except for the inside of glass, and shines a little everywhere, as fog in daylight does.
+  Fog = Struct.new(:color, :density) do
+    # The share of the light that gets through the fog.
+    def left(distance) = Math.exp(-density * distance)
+    def sky = @sky ||= Gradient.new(color, color)
+  end
+
   class Scene
-    attr_accessor :sky
-    attr_writer :camera
+    attr_writer :camera, :sky
     attr_reader :objects
 
     def initialize
@@ -750,6 +756,21 @@ module Caustics
              else sky
              end
     end
+
+    # Hides things the more, the farther away they are, and the sky entirely. From the distance of
+    # visibility, a twentieth of their light is left.
+    def fog(color = nil, visibility: nil)
+      return @fog unless color || visibility
+
+      color = paint(color || "#d7dee4")
+      raise ArgumentError, "fog needs one color" unless color.is_a?(Vec3)
+      raise ArgumentError, "fog needs a positive distance, as in visibility: 20" unless visibility.is_a?(Numeric) && visibility.positive? && visibility.finite?
+
+      @fog = Fog.new(color, Math.log(20) / visibility)
+    end
+
+    def sky = @fog ? @fog.sky : @sky
+
     def objects=(objects)
       @objects = objects
       @bvh = nil
@@ -817,11 +838,16 @@ module Caustics
            normals: outward * 2 + [-axis] * row + [axis] * row, material: material)
     end
 
+    # The indices are one list, or a list of triangles with three each.
     def mesh(positions:, indices:, material:, normals: nil, uvs: nil, colors: nil, opacity: nil, normal_map: nil)
-      raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
-      unless indices.all? { |index| index.is_a?(Integer) && index.between?(0, positions.length - 1) }
-        raise ArgumentError, "mesh index out of range"
+      if indices.first.is_a?(Array)
+        raise ArgumentError, "mesh triangles need three indices each" unless indices.all? { |corners| corners.is_a?(Array) && corners.length == 3 }
+
+        indices = indices.flatten(1)
       end
+      raise ArgumentError, "mesh indices must describe whole triangles" unless (indices.length % 3).zero?
+      wrong = indices.index { |index| !index.is_a?(Integer) || !index.between?(0, positions.length - 1) }
+      raise ArgumentError, "mesh index out of range: #{indices[wrong].inspect}, with #{positions.length} positions" if wrong
 
       points = positions.map { |position| vec(position) }
       normals = vertex_values(normals, "normals", points.length, 3)
@@ -1346,7 +1372,8 @@ module Caustics
       scattered = Lamps.diffuse_density(hit.normal, direction)
       return if scattered.zero? || scene.blocked?(Ray.new(hit.point, direction), gap, distance - gap)
 
-      shape.material.emission * (scattered / (scattered + density(shape, normal.dot(direction), distance)))
+      light = shape.material.emission * (scattered / (scattered + density(shape, normal.dot(direction), distance)))
+      scene.fog ? light * scene.fog.left(distance) : light
     end
 
     # Returns the part of a lamp that a ray counts, because #light has the rest.
@@ -1439,6 +1466,7 @@ module Caustics
       gathered = Vec3.new
       scattered_density = nil
       gap = scene.camera.gap
+      fog = scene.fog
       depth.times do |bounce|
         hit = scene.hit(ray, gap, Float::INFINITY)
         unless hit
@@ -1452,6 +1480,13 @@ module Caustics
         end
         record&.travel(ray, hit)
         material = hit.material
+        if fog && (hit.front_face || material.kind != :dielectric)
+          left = fog.left(hit.t * ray.direction.length)
+          light = attenuation * fog.color * (1 - left)
+          record&.glow(light)
+          gathered += light
+          attenuation *= left
+        end
         emission = material.emission
         if emission.respond_to?(:value)
           light = attenuation * material.emission_at(hit)
@@ -1691,6 +1726,7 @@ module Caustics
           lines.concat(object.is_a?(Sphere) ? sphere(object, index, surface) : flat(object, index, surface))
         end
         lines.concat(search.map { |line| "    #{line}" })
+        lines.concat(fog(scene.fog, lamps, glass, smooth)) if scene.fog
         lines.concat(lamp_reached) if lamps
         if lights.any?
           lines.concat([
@@ -1722,7 +1758,7 @@ module Caustics
           "      nearest = max(#{float(camera.gap)}, (length(ray_origin) + length(hit_point)) * 0.000001)",
           "      ray_origin = hit_point",
           *("      scatter_density = -1.0" if lamps),
-          *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp, sky, images) : []),
+          *scatter_direction(metal, glass, lamps ? lamp_light(lamps, clamp, sky, images, scene.fog) : []),
           "      throughput = throughput * hit_color",
           "    else",
           "      unit_direction = normalize(ray_direction)",
@@ -1738,6 +1774,19 @@ module Caustics
         ])
         [constants, lines.join("\n"), images]
       end
+
+      # Mirrors the fog of Renderer.trace. A ray that meets the back of glass comes from its inside.
+      def fog(fog, lamps, glass, smooth)
+        [
+          "if hit#{" && !aiming" if lamps}",
+          "  fog_left = exp(closest * length(ray_direction) * #{float(-fog.density)})",
+          *(["  if hit_index > 0.0 && dot(ray_direction, #{smooth ? "hit_face" : "hit_normal"}) > 0.0", "    fog_left = 1.0", "  end"] if glass),
+          "  radiance += throughput * #{vector(fog.color)} * (1.0 - fog_left)",
+          "  throughput = throughput * fog_left",
+          "end"
+        ].map { |line| "    #{line}" }
+      end
+      private_class_method :fog
 
       # Mirrors Renderer.background and Lamps#sky_share.
       def background(sky, images, lamps, clamp)
@@ -2220,7 +2269,7 @@ module Caustics
       # Mirrors Lamps#light. The density that a lamp point is chosen with is
       # distance * distance / (cosine * spread). The next turn of the loop follows the ray
       # to the lamp, so that the shader tests the objects in one place only.
-      def lamp_light(lamps, clamp, sky, images)
+      def lamp_light(lamps, clamp, sky, images, fog)
         chosen = lamps.shapes.each_with_index.flat_map do |shape, index|
           body = [
             *lamp_point(shape),
@@ -2240,6 +2289,7 @@ module Caustics
           "  if lamp_density > 0.0 && lamp_distance > nearest * 2.0",
           "    lamp_weight = lamp_density * abs(dot(lamp_normal, lamp_direction)) * lamp_spread",
           "    lamp_light = throughput * hit_color * lamp_color * (lamp_weight / (lamp_weight + lamp_distance * lamp_distance))",
+          *("    lamp_light = lamp_light * exp(lamp_distance * #{float(-fog.density)})" if fog),
           *dim,
           "    lamp_limit = lamp_distance - nearest",
           *aim,

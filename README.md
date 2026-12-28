@@ -22,6 +22,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 - Normal maps, which make flat triangles look rough, dented, or studded.
 - Lambertian, metal, glossy, dielectric, emission, checker, image, and Perlin textures.
 - A panorama as background and light, also in HDR (`.hdr`).
+- Fog that hides distant things.
 - Depth of field, deterministic per-pixel sampling, and an accumulator.
 - A denoiser for images with few samples.
 - Process-parallel rendering where <code>fork</code> is available.
@@ -259,6 +260,20 @@ blends from straight below to straight above, for example for a sunset:
 
 ~~~ruby
 background sky: [[0.9, 0.5, 0.3], "midnightblue"]
+~~~
+
+`fog` hides things the more, the farther away they are. At the distance `visibility:`, a
+twentieth of their light is left. The fog fills the whole scene, so no sky is visible behind
+it, and its color takes the place of the light from the sky. A dark color suits a night with
+lamps:
+
+~~~ruby
+SCENE = Caustics::Scene.build do
+  camera from: [0, 1.2, 4], to: [0, 0.6, -4], fov: 50
+  fog "#d7dee4", visibility: 14
+  plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.6, 0.6, 0.6])
+  8.times { |row| sphere center: [row.even? ? -1 : 1, 0.6, 1 - row * 2], radius: 0.6, material: lambertian("tomato") }
+end
 ~~~
 
 Pass a panorama as `sky:` to show it behind the scene, in mirrors, and in glass, and to
