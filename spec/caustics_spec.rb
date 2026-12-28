@@ -928,7 +928,7 @@ RSpec.describe Caustics do
     error = ->(image, truth) { channels.call(image).zip(channels.call(truth)).sum { |value, right| (value - right)**2 } }
 
     it "comes closer to an image with many samples, in every part of it" do
-      truth = Caustics.render(room, **size, spp: 256, seed: 7, workers: 4)
+      truth = Caustics.render(room, **size, spp: 1024, seed: 7, engine: :rlsl_c)
       plain, denoised = [false, true].map { |denoise| Caustics.render(room, **size, spp: 4, denoise: denoise) }
 
       expect(error.call(denoised, truth)).to be < error.call(plain, truth) / 3
