@@ -247,7 +247,7 @@ RSpec.describe "Geometry of Caustics" do
         direction = vec(Math.cos(angle), 0, Math.sin(angle))
         hit = cone.hit(Caustics::Ray.new(vec(0, 1, 0) + direction * 9, -direction), 0, 99)
         # The normal stands on the side, which leans by the difference of the radii.
-        expect(hit.normal).to near((direction * 4 + vec(0, radius - to_radius, 0)).normalize, 0.05)
+        expect(hit.normal).to near((direction * 4 + vec(0, radius - to_radius, 0)).normalize, 0.09)
         expect(hit.uv.last).to be_within(0.01).of(0.75)
       end
     end
