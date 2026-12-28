@@ -73,8 +73,7 @@ RSpec.describe Caustics do
         [["preview", scene, "--backend", "screen"], /Unknown backend: screen/],
         [["codegen", scene, "-o", File.join(directory, "missing", "room.rlsl")], /No such file or directory - /],
         [["codegen", stripes], /textures of Caustics/]
-      ].each do |arguments, message|
-        _stdout, stderr, status = run.call(*arguments)
+      ].then { |cases| at_once(cases) { |arguments, message| [message, *run.call(*arguments)] } }.each do |message, _stdout, stderr, status|
         expect(status.exitstatus).to eq(1)
         expect(stderr).to match(/\Acaustics: .*#{message}.*\n\z/)
       end
@@ -1145,17 +1144,11 @@ RSpec.describe Caustics do
       plane point: [0, -0.6, 0], normal: [0, 1, 0], material: lambertian([0.5, 0.6, 0.7])
     end
     scenes.push(patterns, images, outside, globes, coats, reliefs, globe_reliefs, lamp_relief) unless Gem::Version.new(RLSL::VERSION) < Gem::Version.new("1.1.0")
-    cache = ENV["XDG_CACHE_HOME"]
-    scenes.each do |scene|
-      quarters = Dir.mktmpdir do |directory|
-        ENV["XDG_CACHE_HOME"] = directory
-        [[:ruby, 64], [:rlsl_c, 512]].map do |engine, spp|
-          pixels = Caustics.render(scene, width: 16, height: 16, spp: spp, engine: engine).bytes.bytes.each_slice(4).to_a
-          rows = pixels.each_slice(16).each_slice(8).flat_map { |half| [half.flat_map { |row| row.first(8) }, half.flat_map { |row| row.last(8) }] }
-          rows.flat_map { |quarter| quarter.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) } }
-        end
-      ensure
-        ENV["XDG_CACHE_HOME"] = cache
+    shaded = at_once(scenes) { |scene| Caustics.render(scene, width: 16, height: 16, spp: 512, engine: :rlsl_c) }
+    scenes.zip(shaded) do |scene, shader|
+      quarters = [Caustics.render(scene, width: 16, height: 16, spp: 64, workers: 4), shader].map do |image|
+        rows = image.bytes.bytes.each_slice(4).each_slice(16).each_slice(8).flat_map { |half| [half.flat_map { |row| row.first(8) }, half.flat_map { |row| row.last(8) }] }
+        rows.flat_map { |quarter| quarter.transpose.first(3).map { |channel| channel.sum.fdiv(channel.length) } }
       end
 
       quarters.transpose.each { |ruby, shader| expect(shader).to be_within(6).of(ruby) }
