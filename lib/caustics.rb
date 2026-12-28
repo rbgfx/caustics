@@ -1540,23 +1540,27 @@ module Caustics
     private_class_method :encode, :trace, :limit, :background
   end
 
+  # Averages the light of images. Their bytes are square roots of it, whose average would be too dark.
   class Accumulator
+    LIGHT = Array.new(256) { |byte| { 0 => 0.0, 255 => 1.0 }.fetch(byte) { (byte + 0.5) / 255.999 }**2 }.freeze
+    private_constant :LIGHT
+
     attr_reader :samples
     def initialize(width, height)
       @width, @height = Integer(width), Integer(height)
       raise ArgumentError, "accumulator dimensions must be positive" unless @width.positive? && @height.positive?
 
-      @sums = Array.new(@width * @height * 4, 0)
+      @sums = Array.new(@width * @height * 4, 0.0)
       @samples = 0
     end
 
     def add(image)
       raise ArgumentError, "accumulator image dimensions do not match" unless image.width == @width && image.height == @height
 
-      image.bytes.each_byte.with_index { |byte, index| @sums[index] += byte }
+      image.bytes.each_byte.with_index { |byte, index| @sums[index] += LIGHT[byte] }
       @samples += 1
-      half = @samples / 2
-      average = @sums.map { |sum| (sum + half) / @samples }.pack("C*")
+      share = 1.0 / @samples
+      average = @sums.map { |sum| (Math.sqrt(sum * share) * 255.999).to_i }.pack("C*")
       3.step(average.bytesize - 1, 4) { |alpha| average.setbyte(alpha, 255) }
       Tessel::Image.from_rgba(@width, @height, average)
     end

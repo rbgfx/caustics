@@ -6,6 +6,7 @@
 - Take the indices of a `mesh` as a list of triangles too, as in `[[0, 1, 2], [0, 2, 3]]`, as Riggle does.
 - Render with several workers in Rails and other programs that set `Encoding.default_internal`. Every render failed with "render worker failed".
 - Say in one line that the `:rlsl_c` engine needs a C compiler. The command printed a backtrace.
+- Show and save `caustics preview` and `--progress-gif` in nearly the brightness of `caustics render`. They were about 10% darker, because `Accumulator` averaged the bytes of the images instead of their light.
 
 ## [0.10.0] - 2026-12-28
 

@@ -1509,6 +1509,14 @@ RSpec.describe Caustics do
     expect { accumulator.add(Tessel::Image.new(2, 1)) }.to raise_error(ArgumentError, /dimensions/)
   end
 
+  it "averages the light of images as a render averages its samples" do
+    scene = Caustics::Scene.build { background sky: [0.5, 0.5, 0.5] }
+    accumulator = Caustics::Accumulator.new(1, 1)
+    accumulator.add(Tessel::Image.new(1, 1, fill: :black))
+
+    expect(accumulator.add(Tessel::Image.new(1, 1, fill: :white))[0, 0]).to eq(Caustics.render(scene, width: 1, height: 1)[0, 0])
+  end
+
   it "rounds halves of accumulated colors up and keeps the result opaque" do
     accumulator = Caustics::Accumulator.new(256, 1)
     images = [0, 1].map { |step| Tessel::Image.from_rgba(256, 1, (0..255).flat_map { |value| [[value + step, 255].min] * 3 + [0] }.pack("C*")) }
