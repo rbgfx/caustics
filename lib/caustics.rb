@@ -751,7 +751,7 @@ module Caustics
     end
     # Accepts true, false, a color, the two colors below and above, or a panorama as a path, an image, or an image texture.
     # A string without an extension is a color, unless a file has this name.
-    def background(sky: true)
+    def background(value = true, sky: value)
       @sky = case sky
              when ->(value) { value.is_a?(String) && File.extname(value).empty? && !File.file?(value) } then gradient(sky)
              when String, Tessel::Image, ->(source) { source.respond_to?(:to_path) || source.respond_to?(:to_image) } then image_texture(sky)

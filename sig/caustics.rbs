@@ -86,7 +86,7 @@ module Caustics
 
     # Sets the camera, or returns it.
     def camera: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> Camera
-    def background: (?sky: untyped) -> untyped
+    def background: (?untyped value, ?sky: untyped) -> untyped
     # Sets the fog, or returns it.
     def fog: (?(String | Symbol | vector)? color, ?visibility: Numeric?) -> untyped
 
