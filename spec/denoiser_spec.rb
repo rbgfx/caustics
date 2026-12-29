@@ -107,4 +107,11 @@ RSpec.describe Caustics::Denoiser do
       expect(plain.zip(denoised).map { |one, other| (one - other).abs }.max).to be <= 1
     end
   end
+
+  it "fails when a worker fails" do
+    denoiser = described_class.new(pixels(12).flatten.pack("e*"), 4, 3, workers: 2)
+    allow(denoiser).to receive(:smooth_rows).and_raise("broken")
+
+    expect { denoiser.pixels }.to raise_error(Caustics::Error, "denoise worker failed")
+  end
 end
