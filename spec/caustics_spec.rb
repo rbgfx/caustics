@@ -1613,6 +1613,73 @@ RSpec.describe Caustics do
     scene.camera.origin.to_a.zip(expected).each { |value, other| expect(value).to be_within(1e-9).of(other) }
   end
 
+  describe "the keys of a preview" do
+    let(:scene) { Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian([1, 1, 1]) } }
+
+    # Shows a preview whose window gives one list of events per turn, and closes after the last one. Returns the number of samples after each turn.
+    def turns(*lists, **options)
+      window = Struct.new(:lists, :samples, :closed).new(lists.dup, [], false)
+      drawn = 0
+      window.define_singleton_method(:should_close?) { closed || lists.empty? }
+      window.define_singleton_method(:poll_events_raw) { (samples << drawn) && lists.shift.map { |event| event.is_a?(Hash) ? event : { type: :key_press, key: event } } }
+      window.define_singleton_method(:set_pixels) { |_| drawn += 1 }
+      window.define_singleton_method(:close) { self.closed = true }
+      stub_const("RBGL::GUI::Window", Class.new { define_singleton_method(:new) { |**| window } })
+      allow(described_class).to receive(:require).with("rbgl")
+      allow(described_class).to receive(:sleep)
+      described_class.preview(scene, width: 4, height: 3, **options)
+      expect(window.closed).to be(true)
+      window.samples.drop(1) << drawn
+    end
+
+    it "pause it until the next press of the space bar" do
+      press, release = %i[key_press key_release].map { |type| { type: type, key: :space, char: (" " if type == :key_press) } }
+
+      expect(turns([], [press], [release], [], [press], [release], [], spp: 9)).to eq([1, 1, 1, 1, 2, 3, 3])
+      expect(turns([], [{ type: :key_press, key: :" ", char: " " }], [], spp: 9)).to eq([1, 1, 1])
+    end
+
+    it "change the number of samples, which is at least one" do
+      plus, equal, minus = ["+", "=", "-"].map { |char| { type: :key_press, key: :other, char: char } }
+
+      expect(turns([], [], [], [plus], [], [equal], [], [], spp: 2)).to eq([1, 2, 2, 3, 3, 4, 4, 4])
+      expect(turns([minus, minus, minus], [], [plus], [], [], spp: 3)).to eq([1, 1, 2, 2, 2])
+      # Windows on Linux report only the names of keys.
+      expect(turns([], [:minus], [:equal], [], spp: 2)).to eq([1, 1, 2, 2])
+      expect(turns([], [:keypad_minus], [:keypad_plus], [], spp: 2)).to eq([1, 1, 2, 2])
+      expect(turns([], [:minus], [:plus], [], spp: 2)).to eq([1, 1, 2, 2])
+    end
+
+    it "save the image that is shown, and the last one at the end" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "preview.png")
+        saved = []
+        allow_any_instance_of(Tessel::Image).to receive(:write).and_wrap_original { |_, *arguments| saved << arguments }
+
+        turns([], [{ type: :key_press, key: :s, char: "s" }], [{ type: :key_press, key: :s, char: "S" }], output: path)
+        expect(saved).to eq([[path]] * 3)
+        turns([:s], [{ type: :key_release, key: :s }], output: path)
+        expect(saved.length).to eq(5)
+        turns([{ type: :key_press, key: :s, char: "s" }], [])
+        expect(saved.length).to eq(5)
+      end
+    end
+
+    it "close it" do
+      [:close, :escape, "escape", { type: :key_press, key: :c, char: "\u0003" }].each { |key| expect(turns([], [key], [], [])).to eq([1, 1]) }
+    end
+
+    it "leave the camera alone when they are released" do
+      before = scene.camera
+      expect(turns([], [{ type: :key_release, key: :left }], [{ type: :scroll, dy: 3 }], [], spp: 9)).to eq([1, 2, 3, 3])
+      expect(scene.camera).to equal(before)
+    end
+
+    it "need a positive number of samples" do
+      expect { described_class.preview(scene, width: 4, height: 3, spp: 0) }.to raise_error(ArgumentError, "preview spp must be positive")
+    end
+  end
+
   it "goes around the scene in the frames of an animation" do
     root = File.expand_path("..", __dir__)
     run = ->(*arguments) { Open3.capture3(ENV.to_h, RbConfig.ruby, "exe/caustics", "render", "scenes/weekend.rb", "--size", "12x8", "--spp", "1", *arguments, chdir: root) }

@@ -2647,19 +2647,21 @@ module Caustics
     until window.should_close?
       events = Array(window.poll_events_raw)
       events.each do |event|
+        next unless event[:type] == :key_press
+
         key = event[:key]&.to_sym
         character = event[:char]
         if key == :close || key == :escape || character == "\u0003"
           window.close
         elsif key == :space || character == " "
           paused = !paused
-        elsif character == "+" || character == "="
+        elsif ["+", "="].include?(character) || %i[plus equal keypad_plus].include?(key)
           spp += 1
-        elsif character == "-"
+        elsif character == "-" || %i[minus keypad_minus].include?(key)
           spp = [spp - 1, 1].max
-        elsif %w[s S].include?(character)
+        elsif %w[s S].include?(character) || key == :s
           image.write(output) if output
-        elsif event[:type] == :key_press && %i[left right up down].include?(key)
+        elsif %i[left right up down].include?(key)
           camera = scene.camera
           scene.camera = { left: -> { camera.around(-10) }, right: -> { camera.around(10) }, up: -> { camera.raised(10) }, down: -> { camera.raised(-10) } }.fetch(key).call
           accumulator = Accumulator.new(width, height)

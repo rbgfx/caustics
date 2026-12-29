@@ -10,6 +10,8 @@
 - Add an image to an `Accumulator` in less than half of the time with YJIT.
 - Take the background also without `sky:`, as in `background :white`.
 - Show images on the first end of a `cylinder` the right way around. They were mirrored there.
+- Keep `caustics preview` paused after the space bar is released. It went on at once.
+- Take the keys `+`, `-`, and `s` in `caustics preview` on Linux, whose windows report only the names of keys.
 - Catch `Caustics::UnsupportedError` with `rescue Caustics::Error` too. It is still a kind of `ArgumentError`.
 
 ## [0.10.0] - 2026-12-28
