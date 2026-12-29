@@ -650,6 +650,66 @@ RSpec.describe Caustics do
     expect { scene.model("duck.glb") }.to raise_error(Caustics::UnsupportedError, "Riggle is required to load models: cannot load such file -- riggle")
   end
 
+  describe "a model without a scene" do
+    let(:riggle) do
+      <<~RUBY
+        module Riggle
+          Point = Struct.new(:x, :y, :z)
+          Box = Struct.new(:min, :max) { def radius = Math.sqrt(min.to_a.zip(max.to_a).sum { |low, high| (high - low)**2 }) / 2 }
+          Part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :material)
+          Model = Struct.new(:world_primitives) do
+            def bounds = Box.new(*%i[min max].map { |side| Point.new(*world_primitives.first.positions.map(&:to_a).transpose.map(&side)) })
+          end
+
+          def self.load(path, **options)
+            raise ArgumentError, "\#{File.basename(path)} is broken" if path.include?("broken")
+
+            corners = [[10, 0, 0], [14, 0, 0], [10, 2, 0], [10, 0, 4]].map { |point| Point.new(*point) }
+            Model.new([Part.new(path.include?("points") ? :points : :triangles, corners, [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3], ([Point.new(0, 0, 1)] * 4 if options[:normals]))])
+          end
+        end
+      RUBY
+    end
+
+    it "stands on the floor in the middle, in front of the camera" do
+      stub_const("Riggle", Module.new)
+      eval(riggle)
+      allow_any_instance_of(Caustics::Scene).to receive(:require).with("riggle").and_return(true)
+      model = Riggle.load("a.stl")
+      boxes = %i[y z].map do |up|
+        scene = Caustics::Scene.studio(model, up: up)
+        expect(scene.camera.origin.y).to be > 1
+        points = scene.objects.grep(Caustics::Triangle).flat_map { |triangle| [triangle.a, triangle.b, triangle.c].map(&:to_a) }
+        points.transpose.map { |values| values.minmax.map { |value| (value * 3).round(6) } }
+      end
+      # The model is 4 wide, 2 high, and 4 deep, so its ball has a radius of 3. With z up, it is 4 high and 2 deep.
+      expect(boxes).to eq([[[-2, 2], [0, 2], [-2, 2]], [[-2, 2], [0, 4], [-1, 1]]])
+      expect(Caustics::Scene.studio("a.ply").objects.first.normals).not_to be_nil
+      expect(Caustics::Scene.studio("a.stl").objects.first.normals).to be_nil
+      distances = [16 / 9.0, 0.5].map { |aspect| (Caustics::Scene.studio(model, aspect: aspect).camera.origin - Caustics::Vec3.new(0, 1 / 3.0, 0)).length }
+      expect(distances).to match([be_within(0.01).of(1.05 / Math.sin(Math::PI / 12)), be_within(0.01).of(1.05 / Math.sin(Math.atan(Math.tan(Math::PI / 12) / 2)))])
+      expect { Caustics::Scene.studio(model, up: :x) }.to raise_error(ArgumentError, "up must be :y or :z, got :x")
+      expect { Caustics::Scene.studio(Riggle.load("points.ply")) }.to raise_error(ArgumentError, "the model has no triangles")
+    end
+
+    it "renders with the command" do
+      Dir.mktmpdir do |directory|
+        File.write("#{directory}/riggle.rb", riggle)
+        %w[a.stl a.3mf broken.obj].each { |name| File.write("#{directory}/#{name}", "") }
+        root = File.expand_path("..", __dir__)
+        run = ->(*arguments) { Open3.capture3(ENV.to_h.merge("RUBYLIB" => [directory, ENV["RUBYLIB"]].compact.join(":")), RbConfig.ruby, "-I#{root}/lib", "#{root}/exe/caustics", "render", *arguments, "--size", "24x16", "--spp", "2", chdir: directory) }
+        results = { "a.stl" => [], "a.3mf" => [], "z" => %w[--up z] }.map do |name, options|
+          expect(run.call(name == "z" ? "a.stl" : name, *options, "-o", "#{name}.png")).to match(["#{name}.png\n", "", be_success])
+          Tessel.read("#{directory}/#{name}.png")
+        end
+        expect([results[0] == results[1], results[1] == results[2]]).to eq([false, true])
+        expect(run.call("broken.obj")[1]).to eq("caustics: broken.obj is broken\n")
+        File.write("#{directory}/scene.rb", "SCENE = Caustics::Scene.new")
+        expect(run.call("scene.rb", "--up", "z")[1]).to eq("caustics: --up is only valid with a model\n")
+      end
+    end
+  end
+
   it "turns the screen colors of PLY and OBJ models into light, as those of images" do
     look = Struct.new(:base_color_factor, :base_color_texture, :emissive, :metallic, :roughness, :alpha_mode, keyword_init: true)
     part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :colors, :material, keyword_init: true)

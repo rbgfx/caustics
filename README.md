@@ -66,6 +66,19 @@ caustics render scenes/glass.rb --turntable 48 --spp 64 --engine rlsl_c -o turn.
 caustics preview scenes/weekend.rb --size 400x225 --spp 16 -o preview.png
 ~~~
 
+`render` and `preview` also take a model instead of a scene, and put it on a white floor below
+a lamp. OBJ, glTF, STL, PLY, and 3MF files need the optional
+[Riggle](https://github.com/rbgfx/riggle) gem, 3MF files its next version. `--up z` puts a
+model for a 3D printer on its feet:
+
+~~~sh
+caustics render robot.glb --size 800x600 --spp 64 -o robot.png
+caustics render bracket.stl --up z --turntable 36 --spp 32 -o bracket.gif
+~~~
+
+`Caustics::Scene.studio("robot.glb")` returns that scene in Ruby, to add more shapes or to
+change its camera.
+
 The gem includes `scenes/weekend.rb`, `scenes/cornell.rb`, `scenes/glass.rb`, and
 `scenes/shader.rb`. The command finds them from any directory. `preview` opens a window
 and needs the optional [RBGL](https://github.com/rbgfx/rbgl) gem. With `--engine rlsl_c`,

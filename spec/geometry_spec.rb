@@ -110,9 +110,10 @@ RSpec.describe "Geometry of Caustics" do
   end
 
   it "finds the same hits in a tree of boxes as one by one" do
-    shapes = Array.new(40) { |index| index.odd? ? Caustics::Sphere.new(center: anywhere(9), radius: random.rand(0.2..1.5), material: gray) : Caustics::Quad.new(a: (corner = anywhere(9)), b: corner + (first = anywhere(2)), c: corner + first + (second = anywhere(2)), d: corner + second, material: gray) }
-    [1, 2, 3, 40].each do |count|
-      some = shapes.first(count)
+    shapes = Array.new(300) { |index| index.odd? ? Caustics::Sphere.new(center: anywhere(9), radius: random.rand(0.2..1.5), material: gray) : Caustics::Quad.new(a: (corner = anywhere(9)), b: corner + (first = anywhere(2)), c: corner + first + (second = anywhere(2)), d: corner + second, material: gray) }
+    # Many shapes in the same place cannot be told apart by their centers.
+    onions = Array.new(100) { |index| Caustics::Sphere.new(center: vec(1, 2, 3), radius: 0.1 + index * 0.01, material: gray) }
+    [*[1, 2, 3, 40, 300].map { |count| shapes.first(count) }, onions].each do |some|
       tree = Caustics::BvhNode.new(some)
       expect(tree.bounding_box.minimum.to_a.zip(tree.bounding_box.maximum.to_a)).to eq(some.map(&:bounding_box).flat_map { |box| [box.minimum.to_a, box.maximum.to_a] }.transpose.map(&:minmax))
       axes = [[1, 0, 0], [0, -1, 0], [0, 0, 1], [0, 1, -1], [-1, 0, 2], [3, 1, 0]].map { |direction| vec(*direction) }
@@ -128,6 +129,27 @@ RSpec.describe "Geometry of Caustics" do
       end
     end
     expect { Caustics::BvhNode.new([]) }.to raise_error(ArgumentError, "BVH needs at least one object")
+  end
+
+  it "keeps the tree between two renders until a shape moves, comes, or goes" do
+    scene = Caustics::Scene.new
+    ball = scene.sphere(center: [0, 0, 0], radius: 0.5, material: scene.lambertian)
+    camera = scene.camera(from: [0, 0, 5], to: [0, 0, 0], fov: 60)
+    show = ->(workers = 1) { Caustics.render(scene, width: 24, height: 16, spp: 2, workers: workers).bytes }
+    fresh = lambda do |*centers|
+      other = Caustics::Scene.new
+      other.camera = camera
+      centers.each { |center| other.sphere(center: center, radius: 0.5, material: other.lambertian) }
+      Caustics.render(other, width: 24, height: 16, spp: 2).bytes
+    end
+    expect(Caustics::BvhNode).to receive(:new).exactly(8).times.and_call_original
+    expect([show.call, show.call, show.call(2)]).to eq([fresh.call([0, 0, 0])] * 3)
+    ball.center.x = 1.0
+    expect(show.call).to eq(fresh.call([1, 0, 0]))
+    scene.sphere(center: [-1, 0, 0], radius: 0.5, material: scene.lambertian)
+    expect(show.call).to eq(fresh.call([1, 0, 0], [-1, 0, 0]))
+    scene.objects = [ball]
+    expect(show.call(2)).to eq(fresh.call([1, 0, 0]))
   end
 
   it "enters a box where the ray is inside of all three pairs of sides" do

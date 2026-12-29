@@ -2,7 +2,10 @@
 
 ## [Unreleased]
 
+- Render a model without a scene file, as in `caustics render robot.glb` or `caustics render bracket.stl --up z --turntable 36`. `Caustics::Scene.studio` puts it on a white floor below a lamp.
 - Show the colors of PLY, OBJ, and 3MF models as they are in the file, with the next version of Riggle. They were too bright.
+- Start to render large models sooner. The search tree of a scan with 280,000 triangles takes about 40% less time.
+- Render the frames of a turntable in about a third less time for a model with 30,000 triangles. The search tree is made once for all frames and workers, not by each worker for each frame.
 
 ## [0.11.0] - 2026-12-30
 

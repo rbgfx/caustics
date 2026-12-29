@@ -130,15 +130,23 @@ module Caustics
 
   # Nodes are stored depth first. A ray that misses a box skips to the node after its subtree.
   class BvhNode
+    # Larger nodes split between slices of this number, which is nearly as good as between any two objects.
+    SLICES = 32
+    LARGE = 64
+    private_constant :SLICES, :LARGE
+
     attr_reader :box, :bounds, :objects, :skips
 
-    def initialize(objects)
+    # An entry is an object followed by the six bounds of its box.
+    def self.entries(objects) = objects.map { |object| object.bounding_box.then { |box| [object, *box.minimum.to_a, *box.maximum.to_a] } }
+
+    def initialize(objects, entries = BvhNode.entries(objects))
       raise ArgumentError, "BVH needs at least one object" if objects.empty?
 
       @bounds = []
       @objects = []
       @skips = []
-      build(objects.map { |object| object.bounding_box.then { |box| [object, *box.minimum.to_a, *box.maximum.to_a] } })
+      build(entries)
       @box = Aabb.new(minimum: Vec3.new(*@bounds[0, 3]), maximum: Vec3.new(*@bounds[3, 3]))
     end
 
@@ -208,14 +216,12 @@ module Caustics
 
     private
 
-    # An entry is an object followed by the six bounds of its box.
-    def build(entries)
+    def build(entries, box = around(entries))
       node = @objects.length
       @objects << nil
-      _, box = grow(entries)
       @bounds.concat(box)
-      children = entries.length == 1 ? [entries] : split(entries, box)
-      children.each { |child| child.length == 1 ? add_leaf(child.first.first) : build(child) }
+      halves = (slice(entries, box) if entries.length > LARGE) || (entries.length == 1 ? [entries] : split(entries, box)).map { |half| [half, around(half)] }
+      halves.each { |half, inside| half.length == 1 ? add_leaf(half.first.first) : build(half, inside) }
       @skips[node] = @objects.length
     end
 
@@ -230,8 +236,8 @@ module Caustics
       axis = (1..3).max_by { |index| box[index + 2] - box[index - 1] }
       sorted = entries.sort_by { |entry| entry[axis] + entry[axis + 3] }
       count = sorted.length
-      left, = grow(sorted)
-      right, = grow(sorted.reverse)
+      left = grow(sorted)
+      right = grow(sorted.reverse)
       # Of equal areas, the most even halves win.
       size = smallest = nil
       (1...count).each do |first|
@@ -244,11 +250,46 @@ module Caustics
       [sorted.take(size), sorted.drop(size)]
     end
 
-    # Returns the areas of the boxes around the first entry, the first two, and so on, and
-    # the last box.
+    # Splits like #split, but only between slices of the box. Returns the halves with their boxes, or nil if one slice
+    # holds all centers.
+    def slice(entries, box)
+      axis = (1..3).max_by { |index| box[index + 2] - box[index - 1] }
+      low = box[axis - 1] * 2
+      scale = SLICES / (box[axis + 2] * 2 - low)
+      return unless scale.finite?
+
+      slices = entries.group_by { |entry| ((entry[axis] + entry[axis + 3] - low) * scale).to_i }.sort_by(&:first).map(&:last)
+      return if slices.length == 1
+
+      boxes = slices.map { |inside| [nil, *around(inside)] }
+      left = grow(boxes)
+      right = grow(boxes.reverse)
+      total = entries.length
+      count = 0
+      size = (1...slices.length).min_by do |first|
+        count += slices[first - 1].length
+        left[first - 1] * count + right[slices.length - first - 1] * (total - count)
+      end
+      [slices.take(size), slices.drop(size)].zip([boxes.take(size), boxes.drop(size)]).map { |halves, inside| [halves.flatten(1), around(inside)] }
+    end
+
+    def around(entries)
+      _, ax, ay, az, bx, by, bz = entries.first
+      entries.each do |_, lx, ly, lz, hx, hy, hz|
+        ax = lx if lx < ax
+        ay = ly if ly < ay
+        az = lz if lz < az
+        bx = hx if hx > bx
+        by = hy if hy > by
+        bz = hz if hz > bz
+      end
+      [ax, ay, az, bx, by, bz]
+    end
+
+    # Returns the areas of the boxes around the first entry, the first two, and so on.
     def grow(entries)
       _, ax, ay, az, bx, by, bz = entries.first
-      areas = entries.map do |_, lx, ly, lz, hx, hy, hz|
+      entries.map do |_, lx, ly, lz, hx, hy, hz|
         ax = lx if lx < ax
         ay = ly if ly < ay
         az = lz if lz < az
@@ -258,7 +299,6 @@ module Caustics
         x, y, z = bx - ax, by - ay, bz - az
         x * y + y * z + z * x
       end
-      [areas, [ax, ay, az, bx, by, bz]]
     end
   end
 
@@ -399,10 +439,10 @@ module Caustics
     end
 
     def bounding_box
-      points = [@a.to_a, @b.to_a, @c.to_a]
-      minimum = 3.times.map { |axis| points.map { |point| point[axis] }.min }
-      maximum = 3.times.map { |axis| points.map { |point| point[axis] }.max }
-      Aabb.new(minimum: Vec3.new(*minimum), maximum: Vec3.new(*maximum))
+      Aabb.new(
+        minimum: Vec3.new([@a.x, @b.x, @c.x].min, [@a.y, @b.y, @c.y].min, [@a.z, @b.z, @c.z].min),
+        maximum: Vec3.new([@a.x, @b.x, @c.x].max, [@a.y, @b.y, @c.y].max, [@a.z, @b.z, @c.z].max)
+      )
     end
 
     # Returns the directions in which an image on the triangle runs to the right and up.
@@ -745,6 +785,32 @@ module Caustics
       scene
     end
 
+    # Returns a scene that shows a model, a path or a Riggle scene, on a white floor below a lamp. The model is as large
+    # as a ball with a radius of 1, whatever its unit is, and fits into an image with this aspect.
+    def self.studio(model, up: :y, aspect: 16 / 9.0)
+      raise ArgumentError, "up must be :y or :z, got #{up.inspect}" unless %i[y z].include?(up)
+
+      build do
+        model = load_model(model, scan: true) unless model.respond_to?(:world_primitives)
+        box = model.bounds
+        raise ArgumentError, "the model has no triangles" unless box&.radius&.positive?
+
+        low, high = [box.min, box.max].map { |corner| up == :z ? [corner.x, corner.z, -corner.y] : corner.to_a }
+        scale = 1.0 / box.radius
+        place = [-(low[0] + high[0]) / 2 * scale, -[low[1], high[1]].min * scale, -(low[2] + high[2]) / 2 * scale]
+        parts = model(model, position: place, rotation: [up == :z ? -90 : 0, 0, 0], scale: scale)
+        raise ArgumentError, "the model has no triangles" if parts.empty?
+
+        plane point: [0, -0.001, 0], normal: [0, 1, 0], material: lambertian([0.8, 0.8, 0.8])
+        quad a: [-3, 5, 1], b: [-1, 5, 3], c: [1, 5, 1], d: [-1, 5, -1], material: diffuse_light([6, 5.8, 5.5])
+        background [0.55, 0.6, 0.66]
+        middle = (high[1] - low[1]).abs / 2 * scale
+        narrow = [1.0, aspect].min * Math.tan(15 * Math::PI / 180)
+        camera from: [0, middle, 1.05 / Math.sin(Math.atan(narrow))], to: [0, middle, 0], fov: 30
+        self.camera = self.camera.around(30).raised(20)
+      end
+    end
+
     def camera(**options)
       return @camera if options.empty?
       @camera = Camera.new(**options)
@@ -908,11 +974,16 @@ module Caustics
       @unbounded_objects.any? { |object| object.hit(ray, minimum, maximum) }
     end
 
+    # Keeps the tree while no box has changed, for example between the frames of a turntable.
     def rebuild_acceleration!
       bounded, @unbounded_objects = @objects.partition { |object| object.respond_to?(:bounding_box) }
-      @bvh = bounded.empty? ? nil : BvhNode.new(bounded)
+      entries = BvhNode.entries(bounded)
+      shapes = entries.hash
+      @bvh = bounded.empty? ? nil : BvhNode.new(bounded, entries) unless @bvh && shapes == @bvh_shapes
+      @bvh_shapes = shapes
       @bvh_objects = @objects.dup
     end
+
     def lambertian(color = [0.5, 0.5, 0.5]) = Material.new(color: reflection(color), kind: :lambertian)
     def metal(color = [0.8, 0.8, 0.8], fuzz: 0) = Material.new(color: reflection(color), fuzz: fuzz, kind: :metal)
     def glossy(color = [0.5, 0.5, 0.5], fuzz: 0) = Glossy.new(color: reflection(color), fuzz: fuzz)
@@ -961,9 +1032,10 @@ module Caustics
       Vec3.from(value)
     end
 
-    def load_model(path)
+    # A scan has no normals, but its surface is smooth.
+    def load_model(path, scan: false)
       require "riggle"
-      Riggle.load(path)
+      scan && File.extname(path).casecmp?(".ply") ? Riggle.load(path, normals: :smooth) : Riggle.load(path)
     rescue LoadError => error
       raise UnsupportedError, "Riggle is required to load models: #{error.message}"
     end
@@ -1420,6 +1492,7 @@ module Caustics
     module_function
 
     def render(scene, width:, height:, spp:, max_depth:, seed: 42, clamp: nil, denoise: false, progress: nil)
+      scene.rebuild_acceleration!
       image(render_rows(scene, width: width, height: height, y_range: 0...height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise, progress: progress), width, height, denoise)
     end
 
@@ -1433,11 +1506,10 @@ module Caustics
       [Math.sqrt(color.x.clamp(0, 1)), Math.sqrt(color.y.clamp(0, 1)), Math.sqrt(color.z.clamp(0, 1))].map { |channel| (channel * 255.999).to_i }.push(255).pack("C4")
     end
 
-    # Returns the bytes of each pixel, or with denoise: what a Denoiser needs to know about it.
+    # Returns the bytes of each pixel of a scene whose tree is ready, or with denoise: what a Denoiser needs to know about it.
     def render_rows(scene, width:, height:, y_range:, spp:, max_depth:, seed:, clamp: nil, denoise: false, progress: nil)
       raise ArgumentError, "dimensions, spp and max_depth must be positive" unless [width, height, spp, max_depth].all? { |value| value.is_a?(Integer) && value.positive? }
       data = "".b
-      scene.rebuild_acceleration!
       camera = scene.camera.for_size(width, height)
       lamps = Lamps.of(scene)
       y_range.each do |y|
@@ -1586,6 +1658,8 @@ module Caustics
       def render(scene, width:, height:, spp:, max_depth:, seed:, workers:, clamp: nil, denoise: false, progress: nil)
         return Renderer.render(scene, width: width, height: height, spp: spp, max_depth: max_depth, seed: seed, clamp: clamp, denoise: denoise, progress: progress) unless Process.respond_to?(:fork) && RUBY_PLATFORM !~ /mswin|mingw/ && workers > 1
 
+        # The workers share what is ready before they start.
+        scene.rebuild_acceleration!
         scene.sky.glare if scene.sky.is_a?(ImageTexture)
         count = [workers, height].min
         jobs = Array.new(count) { |first| (first...height).step(count) }

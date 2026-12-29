@@ -83,6 +83,7 @@ module Caustics
 
     # The block runs in the new scene, so it calls the methods below without a receiver.
     def self.build: () { (?) [self: Scene] -> untyped } -> Scene
+    def self.studio: (untyped model, ?up: :y | :z, ?aspect: Numeric) -> Scene
 
     # Sets the camera, or returns it.
     def camera: (?from: vector, ?to: vector, ?up: vector?, ?fov: Numeric, ?aspect: Numeric?, ?aperture: Numeric, ?focus_distance: Numeric, ?exposure: Numeric) -> Camera

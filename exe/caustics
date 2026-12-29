@@ -24,8 +24,10 @@ clamp = nil
 denoise = false
 progress_gif = false
 turntable = nil
+up = nil
 parser = OptionParser.new do |options|
-  options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb [options]"
+  options.banner = "usage: caustics render|bench|codegen|preview SCENE.rb|MODEL [options]"
+  options.separator "MODEL is an OBJ, glTF, STL, PLY, or 3MF file, which needs the riggle gem."
   options.version = Caustics::VERSION
   options.on("-o FILE", "Output image, #{output} by default, or - for a PNG on the standard output; for codegen, a file for the code") { |value| output = value; output_explicit = true }
   options.on("--size WxH", /\A\d+x\d+\z/, "Image size, #{size.join("x")} by default") { |value| size = value.split("x").map(&:to_i) }
@@ -39,6 +41,7 @@ parser = OptionParser.new do |options|
   options.on("--backend NAME", "auto, cocoa, x11, wayland or terminal; preview only") { |value| backend = value.to_sym }
   options.on("--progress-gif", "Write a cumulative frame after every sample") { progress_gif = true }
   options.on("--turntable N", Integer, "Go around the scene once in N frames of a .gif or .apng file") { |value| turntable = value }
+  options.on("--up AXIS", %i[y z], "The axis of a MODEL that points up: y, or z for most 3D prints; z by default for 3MF files") { |value| up = value }
 end
 begin
   ARGV[0] = "--help" if ARGV.first == "help"
@@ -57,6 +60,8 @@ abort "caustics: unexpected argument: #{image}; name the output with -o" if imag
 included = File.expand_path("../#{path}", __dir__)
 path = included if !File.file?(path) && path.start_with?("scenes/") && File.file?(included)
 abort "caustics: scene file not found: #{path}" unless File.file?(path)
+model = path.match?(/\.(obj|gltf|glb|stl|ply|3mf)\z/i)
+abort "caustics: --up is only valid with a model" if up && !model
 abort "caustics: size, spp, workers and max-depth must be positive" unless [*size, spp, workers, max_depth].all?(&:positive?)
 abort "caustics: --clamp must be positive" if clamp && !(clamp.positive? && clamp.finite?)
 abort "caustics: --clamp is only valid with render" if clamp && command != "render"
@@ -88,8 +93,16 @@ if %w[render preview].include?(command)
     end
   end
 end
-load path
-scene = defined?(SCENE) ? SCENE : $scene
+if model
+  begin
+    scene = Caustics::Scene.studio(path, up: up || (File.extname(path).casecmp?(".3mf") ? :z : :y), aspect: size.reduce(:fdiv))
+  rescue Caustics::UnsupportedError, ArgumentError => error
+    abort "caustics: #{error.message}"
+  end
+else
+  load path
+  scene = defined?(SCENE) ? SCENE : $scene
+end
 abort "caustics: scene file must assign SCENE or $scene" unless scene
 
 progress = if $stderr.tty?
