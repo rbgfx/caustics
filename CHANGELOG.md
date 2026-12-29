@@ -9,6 +9,7 @@
 - Show and save `caustics preview` and `--progress-gif` in nearly the brightness of `caustics render`. They were about 10% darker, because `Accumulator` averaged the bytes of the images instead of their light.
 - Add an image to an `Accumulator` in less than half of the time with YJIT.
 - Take the background also without `sky:`, as in `background :white`.
+- Show images on the first end of a `cylinder` the right way around. They were mirrored there.
 - Catch `Caustics::UnsupportedError` with `rescue Caustics::Error` too. It is still a kind of `ArgumentError`.
 
 ## [0.10.0] - 2026-12-28

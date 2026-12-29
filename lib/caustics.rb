@@ -836,8 +836,9 @@ module Caustics
       end
       caps = (1...count - 1).flat_map { |step| [2 * row, 2 * row + step + 1, 2 * row + step, 3 * row, 3 * row + step, 3 * row + step + 1] }
       around = [1, 0].flat_map { |v| Array.new(row) { |step| [step.fdiv(count), v] } }
-      flat = directions.map { |direction| [0.5 + direction.dot(side) / 2, 0.5 - direction.dot(other) / 2] }
-      mesh(positions: bottom + top + bottom + top, indices: indices + caps, uvs: around + flat + flat,
+      # Seen from outside, the two ends turn opposite ways.
+      ends = [1, -1].flat_map { |turn| directions.map { |direction| [0.5 + direction.dot(side) / 2, 0.5 + turn * direction.dot(other) / 2] } }
+      mesh(positions: bottom + top + bottom + top, indices: indices + caps, uvs: around + ends,
            normals: outward * 2 + [-axis] * row + [axis] * row, material: material)
     end
 

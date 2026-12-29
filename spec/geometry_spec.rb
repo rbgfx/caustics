@@ -256,6 +256,28 @@ RSpec.describe "Geometry of Caustics" do
     end
   end
 
+  it "puts images on boxes and cylinders that are not mirrored from outside" do
+    [scene { box center: [5, 1, 2], size: [1, 2, 3], rotation: [10, 20, 30], material: lambertian }, scene { cylinder from: [1, 1, 1], to: [3, 4, 7], radius: 2, to_radius: 1, material: lambertian }].each do |built|
+      built.objects.each do |triangle|
+        right, up = triangle.across_image
+        expect(right.cross(up).dot(triangle.normal)).to be_within(0.01).of(1)
+      end
+    end
+  end
+
+  it "knows the directions of an image on any triangle" do
+    50.times do
+      uvs = Array.new(3) { [random.rand(-1.0..2), random.rand(-1.0..2)] }
+      triangle = Caustics::Triangle.new(a: anywhere(2), b: anywhere(2), c: anywhere(2), material: gray, uvs: uvs)
+      place = ->(point) { triangle.hit(Caustics::Ray.new(point + triangle.normal, -triangle.normal), 0.001, 9).uv }
+      center = (triangle.a + triangle.b + triangle.c) / 3
+      right, up = triangle.across_image.map { |direction| [place.call(center), place.call(center + direction * 1e-4)].transpose.map { |from, to| to - from } }
+
+      expect([right.first, -up.last]).to all(be_positive)
+      expect([right.last.abs / right.first, up.first.abs / -up.last]).to all(be < 1e-6)
+    end
+  end
+
   it "reads textures at a place" do
     checker = Caustics::Scene.new.checker([1, 0, 0], [0, 0, 1], scale: 0.5)
     expect([[1, 1], [3, 1], [1, 3], [3, 3], [-1, 1]].map { |x, z| checker.value(vec(x, 7, z)).to_a }).to eq([[1, 0, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0], [0, 0, 1]])

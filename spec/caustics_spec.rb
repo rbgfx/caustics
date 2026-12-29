@@ -596,8 +596,8 @@ RSpec.describe Caustics do
                       :alpha_mode, :alpha_cutoff, :transmission, :ior, :normal_texture, :normal_scale, keyword_init: true)
     part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :colors, :material, keyword_init: true)
     pixels = ->(*bytes) { texture.new(image: Tessel::Image.from_rgba(2, 1, bytes.pack("C8"))) }
-    triangle = lambda do |scene, colors: nil, **options|
-      source = part.new(mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], uvs: [[0, 0], [1, 0], [0, 1]], colors: colors,
+    triangle = lambda do |scene, colors: nil, uvs: [[0, 0], [1, 0], [0, 1]], **options|
+      source = part.new(mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], uvs: uvs, colors: colors,
                         material: look.new(base_color_factor: [1, 1, 1, 1], metallic: 0, roughness: 1, **options))
       scene.model(Struct.new(:world_primitives).new([source])).first
     end
@@ -605,6 +605,10 @@ RSpec.describe Caustics do
     relief = triangle.call(scene, normal_texture: pixels.call(*[218, 128, 218, 255] * 2), normal_scale: -1)
     expect(relief.hit(Caustics::Ray.new(Caustics::Vec3.new(0.2, 0.1, 1), Caustics::Vec3.new(0, 0, -1)), 0.001, 10).normal.x).to be_within(0.01).of(-Math.sqrt(0.5))
     left, right = [0.2, 0.7].map { |x| Caustics::Ray.new(Caustics::Vec3.new(x, 0.1, 1), Caustics::Vec3.new(0, 0, -1)) }
+    relief = triangle.call(scene, normal_texture: pixels.call(*[218, 128, 218, 255] * 2))
+    expect(relief.hit(left, 0.001, 10).normal.x).to be_within(0.01).of(Math.sqrt(0.5))
+    flat = triangle.call(scene, uvs: nil, normal_texture: pixels.call(*[218, 128, 218, 255] * 2))
+    expect([flat.normal_map, flat.hit(left, 0.001, 10).normal.to_a]).to eq([nil, [0, 0, 1]])
     color = ->(shape, ray) { shape.material.scatter(ray, shape.hit(ray, 0.001, 10), Caustics::Rng.new(1)).last.to_a }
 
     painted = triangle.call(scene, colors: [[1, 0.5, 0, 1]] * 3, base_color_texture: pixels.call(255, 255, 255, 255, 0, 255, 0, 255))
