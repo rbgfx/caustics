@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-30
 
 - Hide distant things in fog with `fog "#d7dee4", visibility: 14`, in all engines.
 - Take the indices of a `mesh` as a list of triangles too, as in `[[0, 1, 2], [0, 2, 3]]`, as Riggle does.
