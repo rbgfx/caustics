@@ -1516,6 +1516,25 @@ RSpec.describe Caustics do
         end
       end
 
+      it "reads long and narrow rows, and refuses damaged ones" do
+        read = ->(bytes, width) { write("#{header}-Y 2 +X #{width}\n".b + bytes) { |path| Caustics::ImageTexture.from_file(path).image.bytes } }
+        # At most 128 different bytes or 127 equal ones follow each other.
+        channel = Array.new(128) { |x| (x * 7 + 3) % 256 }
+        different, equal, short = [128, *channel].pack("C*"), [255, 9, 129, 9].pack("C*"), [136, 5].pack("C*")
+        expect(read.call(([2, 2, 128].pack("CCn") + different + equal * 3) * 2, 128)).to eq(channel.flat_map { |value| [value, 9, 9, 9] }.pack("C*") * 2)
+        start = [2, 2, 8].pack("CCn")
+        expect(read.call((start + short * 4) * 2, 8)).to eq([5].pack("C") * 64)
+        # Rows of less than 8 pixels are never packed.
+        narrow = ([2, 2, 0, 7] + [6] * 52).pack("C*")
+        expect(read.call(narrow, 7)).to eq(narrow)
+
+        long, empty = [137, 5].pack("C*"), [0, 136, 5].pack("C*")
+        [start + short * 4 + [2, 2, 9].pack("CCn") + short * 4, start + long + short * 3 + start + short * 4, start + empty + short * 3 + start + short * 4].each do |bytes|
+          expect { read.call(bytes, 8) }.to raise_error(ArgumentError, /invalid Radiance file/)
+        end
+        expect { read.call("", 0) }.to raise_error(ArgumentError, /invalid Radiance file/)
+      end
+
       it "looks the same in every engine" do
         write(packed) do |path|
           sky = Caustics::Scene.new.image_texture(path, tint: [0.3, 0.3, 0.3])

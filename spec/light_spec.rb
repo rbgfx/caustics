@@ -251,6 +251,82 @@ RSpec.describe "Light in Caustics" do
     expect([even, halves, make.image_texture(Tessel::Image.new(0, 0))].map(&:glare)).to eq([nil] * 3)
   end
 
+  it "aims at suns of any color, and leaves the shadow of a thing dark" do
+    [[255, 0, 0], [0, 255, 0], [0, 0, 255]].each do |color|
+      image = Tessel::Image.new(64, 32, fill: [0, 0, 0, 255])
+      image[20, 4] = [*color, 255]
+      sun = make.image_texture(image, tint: [300, 300, 300])
+      expect(sun.glare.counts.each_index.max_by { |cell| sun.glare.counts[cell] }).to eq(4 * 64 + 20)
+      open, shaded = [false, true].map do |roof|
+        light(view(sky: sun) do
+          plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.8, 0.8, 0.8])
+          quad a: [-1, 0.5, -1], b: [1, 0.5, -1], c: [1, 0.5, 1], d: [-1, 0.5, 1], material: lambertian([0, 0, 0]) if roof
+        end, spp: 16, max_depth: 2).max
+      end
+      expect(open).to be > 0.1
+      expect(shaded).to be < 0.001
+    end
+  end
+
+  it "takes the light of a lamp around the camera from its rays alone" do
+    floor = ->(sky, around) do
+      view(sky: sky) do
+        sphere center: [0, 0, 0], radius: 50, material: diffuse_light([0.5, 0.5, 0.5]) if around
+        quad a: [-1, 0, -1], b: [1, 0, -1], c: [1, 0, 1], d: [-1, 0, 1], material: lambertian([0.8, 0.8, 0.8])
+        sphere center: [0, 9, 0], radius: 0.5, material: diffuse_light([9, 9, 9])
+      end
+    end
+    inside, outside = [floor.call(false, true), floor.call([0.5, 0.5, 0.5], false)].map { |scene| light(scene, spp: 400, max_depth: 2).first }
+    expect(inside).to be_within(0.02).of(outside)
+    expect(outside).to be_between(0.4, 0.6)
+  end
+
+  it "limits the light that a mirror sends from a shining texture, but not what the camera sees" do
+    scene = lambda do |to|
+      view(from: [2, 3, 0], to: to) do
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.8, 0.8, 0.8])
+        plane point: [3, 0, 0], normal: [-1, 0, 0], material: metal([1, 1, 1])
+        sphere center: [0, 2, 0], radius: 0.5, material: diffuse_light(checker([80, 80, 80], [80, 80, 80]))
+        # Keeps the direct light from the floor.
+        quad a: [-0.6, 1, -0.6], b: [0.6, 1, -0.6], c: [0.6, 1, 0.6], d: [-0.6, 1, 0.6], material: lambertian([0, 0, 0])
+        # Clamping is for scenes with lamps.
+        sphere center: [0, 90, 0], radius: 0.01, material: diffuse_light([0.01, 0.01, 0.01])
+      end
+    end
+    free, limited = [nil, 20].map { |clamp| light(scene.call([0, 0, 0]), spp: 2000, max_depth: 3, clamp: clamp).first }
+    expect(free).to be > 0.05
+    # The floor leaves 64 of 80.
+    expect(limited).to be_within(free * 0.05).of(free * 20 / 64)
+    expect(light(scene.call([0, 2, 0]), spp: 2, max_depth: 2, clamp: 0.2).first).to be > 0.9
+  end
+
+  it "notes the first surface that a path shows for the denoiser" do
+    noted = lambda do |spp: 2, **options, &block|
+      scene = view(from: [0, 3, 0], up: [0, 0, 1], **options, &block)
+      record = Caustics::Denoiser::Record.new
+      spp.times { record.add(Caustics::Renderer.send(:trace, ray([0, -1, 0]), scene, nil, Caustics::Rng.new(1), 3, nil, record)) }
+      record.pack(vec).unpack("e*").then { |values| [values[3, 3], values[6, 3], values[9]].flatten.map { |value| value.round(4) } }
+    end
+    floor = { point: [0, 0, 0], normal: [0, 1, 0] }
+    expect(noted.call { plane(**floor, material: lambertian([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
+    expect(noted.call { plane(**floor, material: diffuse_light([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
+    expect(noted.call { plane(**floor, material: glossy([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
+    # A texture that shines counts together with the color of its surface.
+    expect(noted.call { plane(**floor, material: diffuse_light(checker([0.5, 0.25, 0.75], [0.5, 0.25, 0.75]))) }.first(3)).to eq([0.5, 0.25, 0.75])
+    expect(noted.call(sky: [0.5, 0.25, 0.75]) {}).to eq([0.5, 0.25, 0.75, 0, 0, 0, 1_000_000])
+    # The mirror shows the ceiling, which is another five away.
+    room = noted.call do
+      plane(**floor, material: metal([1, 1, 1]))
+      plane point: [0, 5, 0], normal: [0, -1, 0], material: lambertian([0.5, 0.25, 0.75])
+    end
+    expect(room).to eq([0.5, 0.25, 0.75, 0, -1, 0, 10])
+    foggy = noted.call do
+      fog [1, 1, 1], visibility: 5
+      plane(**floor, material: lambertian([0, 0, 0]))
+    end
+    expect(foggy.first).to be_within(0.001).of(0.95)
+  end
+
   it "lights a floor from a small sun in a panorama as from a lamp" do
     bytes = Array.new(64 * 32) { |index| index == 8 * 64 + 40 ? [255] * 4 : [0, 0, 0, 255] }
     sun = Tessel::Image.from_rgba(64, 32, bytes.flatten.pack("C*"))
