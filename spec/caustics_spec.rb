@@ -1438,8 +1438,8 @@ RSpec.describe Caustics do
         sphere center: [1.7, 0.9, 0], radius: 0.8, material: diffuse_light([3, 0, 0])
         sphere center: [-4, 5, 0], radius: 0.8, material: diffuse_light([0, 20, 0])
       end
-      ruby, shader = %i[ruby rlsl_c].map do |engine|
-        image = Caustics.render(scene, width: 8, height: 8, spp: 64, max_depth: 2, engine: engine)
+      ruby, shader = { ruby: 128, rlsl_c: 1024 }.map do |engine, spp|
+        image = Caustics.render(scene, width: 8, height: 8, spp: spp, max_depth: 2, engine: engine)
         Array.new(3) { |channel| Array.new(64) { |pixel| (image[pixel % 8, pixel / 8][channel] / 255.0)**2 }.sum / 64 }
       end
       expect(ruby).to all(be_between(0.03, 0.9))
