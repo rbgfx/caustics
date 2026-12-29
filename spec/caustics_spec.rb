@@ -630,8 +630,24 @@ RSpec.describe Caustics do
     expect(seen.call(alpha_mode: "MASK")).to eq([true, false])
     expect(seen.call(alpha_mode: "MASK", alpha_cutoff: 0.2)).to eq([true, true])
     expect(seen.call(alpha_mode: "OPAQUE", alpha_cutoff: 0.9)).to eq([true, true])
+    expect([0.4, 0.6].map { |alpha| seen.call(alpha_mode: "MASK", base_color_texture: nil, base_color_factor: [1, 1, 1, alpha]) }).to eq([[false, false], [true, true]])
     expect(seen.call(alpha_mode: "BLEND", base_color_factor: [1, 1, 1, 0])).to eq([false, false])
     expect(seen.call(base_color_factor: [1, 1, 1, 0])).to eq([true, true])
+  end
+
+  it "loads a model by its path with Riggle" do
+    part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :material).new(:triangles, [[0, 0, 0], [1, 0, 0], [0, 1, 0]], [0, 1, 2])
+    source = Struct.new(:world_primitives).new([part])
+    riggle = stub_const("Riggle", Module.new { def self.load(_path) = nil })
+    allow(riggle).to receive(:load).and_return(source)
+    scene = Caustics::Scene.new
+    allow(scene).to receive(:require).with("riggle")
+
+    ["duck.glb", Pathname("duck.glb")].each { |path| expect(scene.model(path).map { |triangle| triangle.b.to_a }).to eq([[1, 0, 0]]) }
+    expect(riggle).to have_received(:load).with("duck.glb").once
+    expect(riggle).to have_received(:load).with(Pathname("duck.glb")).once
+    allow(scene).to receive(:require).with("riggle").and_raise(LoadError, "cannot load such file -- riggle")
+    expect { scene.model("duck.glb") }.to raise_error(Caustics::UnsupportedError, "Riggle is required to load models: cannot load such file -- riggle")
   end
 
   it "scales, turns, and moves a model" do
@@ -1411,6 +1427,25 @@ RSpec.describe Caustics do
       end
     end
 
+    it "divides its rays between two lamps and two suns like the Ruby engine" do
+      # Each lamp and the sky give a color of their own. The low sun gives less light than the high one.
+      panorama = Tessel::Image.new(64, 32, fill: [0, 0, 0, 255])
+      [[10, 3], [40, 13]].each { |x, y| panorama[x, y] = [0, 0, 255, 255] }
+      scene = Caustics::Scene.build do
+        camera from: [0, 3, 0], to: [0, 0, 0], up: [0, 0, 1], fov: 20
+        background image_texture(panorama, tint: [400, 400, 400])
+        plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.8, 0.8, 0.8])
+        sphere center: [1.7, 0.9, 0], radius: 0.8, material: diffuse_light([3, 0, 0])
+        sphere center: [-4, 5, 0], radius: 0.8, material: diffuse_light([0, 20, 0])
+      end
+      ruby, shader = %i[ruby rlsl_c].map do |engine|
+        image = Caustics.render(scene, width: 8, height: 8, spp: 64, max_depth: 2, engine: engine)
+        Array.new(3) { |channel| Array.new(64) { |pixel| (image[pixel % 8, pixel / 8][channel] / 255.0)**2 }.sum / 64 }
+      end
+      expect(ruby).to all(be_between(0.03, 0.9))
+      shader.zip(ruby).each { |value, wanted| expect(value).to be_within(wanted * 0.05).of(wanted) }
+    end
+
     it "shows the outermost rows of a panorama straight up and down with the shader engine" do
       rows = Tessel::Image.from_rgba(1, 3, [255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255].pack("C*"))
       seen = [1, -1].map do |height|
@@ -1712,6 +1747,23 @@ RSpec.describe Caustics do
 
     it "need a positive number of samples" do
       expect { described_class.preview(scene, width: 4, height: 3, spp: 0) }.to raise_error(ArgumentError, "preview spp must be positive")
+    end
+  end
+
+  it "lights the smooth sides of a mesh from the side of the viewer with the shader engine" do
+    [1, -1].each do |side|
+      scene = Caustics::Scene.build do
+        camera from: [0, 0, 4 * side], to: [0, 0, 0], fov: 30
+        background false
+        sphere center: [0, 6, 4 * side], radius: 1, material: diffuse_light([20, 20, 20])
+        mesh positions: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], indices: [0, 1, 2, 0, 2, 3], normals: [[0, -0.6, 0.8], [0, -0.6, 0.8], [0, 0.6, 0.8], [0, 0.6, 0.8]], material: lambertian([0.9, 0.9, 0.9])
+      end
+      ruby, shader = %i[ruby rlsl_c].map do |engine|
+        image = Caustics.render(scene, width: 1, height: 5, spp: 256, max_depth: 2, engine: engine)
+        Array.new(5) { |y| image[0, y][0] }
+      end
+      expect(ruby.uniq.length).to be > 3
+      shader.zip(ruby).each { |value, wanted| expect(value).to be_within(3).of(wanted) }
     end
   end
 

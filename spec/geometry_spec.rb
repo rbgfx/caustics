@@ -103,6 +103,12 @@ RSpec.describe "Geometry of Caustics" do
     expect([floor.normal, half.normal].map(&:to_a)).to eq([[0, 1, 0], [0, 1, 0]])
   end
 
+  it "takes the normal of the side where the normals of the corners cancel each other out" do
+    normals = [[0, 1, 0], [0, -1, 0], [0, 1, 0]]
+    triangle = Caustics::Triangle.new(a: vec(0, 0, 0), b: vec(1, 0, 0), c: vec(0, 1, 0), material: gray, normals: normals)
+    expect(triangle.hit(ray([0.5, 0.25, 1], [0, 0, -1]), 0, 9).normal.to_a).to eq([0, 0, 1])
+  end
+
   it "finds the same hits in a tree of boxes as one by one" do
     shapes = Array.new(40) { |index| index.odd? ? Caustics::Sphere.new(center: anywhere(9), radius: random.rand(0.2..1.5), material: gray) : Caustics::Quad.new(a: (corner = anywhere(9)), b: corner + (first = anywhere(2)), c: corner + first + (second = anywhere(2)), d: corner + second, material: gray) }
     [1, 2, 3, 40].each do |count|
@@ -198,6 +204,7 @@ RSpec.describe "Geometry of Caustics" do
     fixed = Caustics::Camera.new(from: [0, 0, 0], to: [0, 0, -1], aspect: 1)
     expect(fixed.for_size(9, 3)).to equal(fixed)
     expect([[0, 0, -0.5], [0, 0, -7]].map { |to| Caustics::Camera.new(from: [0, 0, 0], to: to).gap }).to eq([0.0005, 0.001])
+    expect(Caustics::Camera.new(from: [5, 5, 5], to: [5, 5, 4.5]).gap).to eq(0.0005)
     expect(Caustics::Camera.new).to have_attributes(origin: near(vec(13, 2, 3)), exposure: 1, lens_radius: 0)
     expect(Caustics::Camera.new.vertical.length).to be_within(1e-9).of(20 * Math.tan(Math::PI / 18))
   end

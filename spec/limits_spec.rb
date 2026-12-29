@@ -103,7 +103,9 @@ RSpec.describe "Limits of Caustics" do
   end
 
   it "measures how long each engine takes" do
+    allow(Caustics).to receive(:render).and_call_original
     times = Caustics.benchmark(scene, engines: %i[ruby rlsl_c], width: 2, height: 1)
+    %i[ruby rlsl_c].each { |engine| expect(Caustics).to have_received(:render).with(scene, hash_including(engine: engine, width: 2, height: 1)).once }
     expect(times.keys).to eq(%i[ruby rlsl_c])
     expect(times.values).to all(be_between(0, 60)).and(all(be_a(Float)))
   end
