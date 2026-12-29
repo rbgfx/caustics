@@ -258,7 +258,8 @@ RSpec.describe "Light in Caustics" do
       sun = make.image_texture(image, tint: [300, 300, 300])
       expect(sun.glare.counts.each_index.max_by { |cell| sun.glare.counts[cell] }).to eq(4 * 64 + 20)
       open, shaded = [false, true].map do |roof|
-        light(view(sky: sun) do
+        # The camera looks under the roof.
+        light(view(from: [3, 0.3, 0], sky: sun) do
           plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.8, 0.8, 0.8])
           quad a: [-1, 0.5, -1], b: [1, 0.5, -1], c: [1, 0.5, 1], d: [-1, 0.5, 1], material: lambertian([0, 0, 0]) if roof
         end, spp: 16, max_depth: 2).max
@@ -303,14 +304,15 @@ RSpec.describe "Light in Caustics" do
   it "notes the first surface that a path shows for the denoiser" do
     noted = lambda do |spp: 2, **options, &block|
       scene = view(from: [0, 3, 0], up: [0, 0, 1], **options, &block)
-      record = Caustics::Denoiser::Record.new
-      spp.times { record.add(Caustics::Renderer.send(:trace, ray([0, -1, 0]), scene, nil, Caustics::Rng.new(1), 3, nil, record)) }
+      record, rng = Caustics::Denoiser::Record.new, Caustics::Rng.new(1)
+      spp.times { record.add(Caustics::Renderer.send(:trace, ray([0, -1, 0]), scene, nil, rng, 3, nil, record)) }
       record.pack(vec).unpack("e*").then { |values| [values[3, 3], values[6, 3], values[9]].flatten.map { |value| value.round(4) } }
     end
     floor = { point: [0, 0, 0], normal: [0, 1, 0] }
     expect(noted.call { plane(**floor, material: lambertian([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
     expect(noted.call { plane(**floor, material: diffuse_light([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
-    expect(noted.call { plane(**floor, material: glossy([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
+    # Some of these paths leave at the coat.
+    expect(noted.call(spp: 400) { plane(**floor, material: glossy([0.5, 0.25, 0.75])) }).to eq([0.5, 0.25, 0.75, 0, 1, 0, 5])
     # A texture that shines counts together with the color of its surface.
     expect(noted.call { plane(**floor, material: diffuse_light(checker([0.5, 0.25, 0.75], [0.5, 0.25, 0.75]))) }.first(3)).to eq([0.5, 0.25, 0.75])
     expect(noted.call(sky: [0.5, 0.25, 0.75]) {}).to eq([0.5, 0.25, 0.75, 0, 0, 0, 1_000_000])
