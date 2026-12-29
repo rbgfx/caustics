@@ -18,7 +18,7 @@ Caustics is a small ray tracer for experimenting with cameras, materials, textur
 ## Features
 
 - Rays, spheres, planes, triangles, quads, indexed meshes, and a BVH accelerator.
-- OBJ and glTF models with their materials, through optional Riggle.
+- OBJ, glTF, STL, PLY, and 3MF models with their materials, through optional Riggle.
 - Normal maps, which make flat triangles look rough, dented, or studded.
 - Lambertian, metal, glossy, dielectric, emission, checker, image, and Perlin textures.
 - A panorama as background and light, also in HDR (`.hdr`).
@@ -112,7 +112,7 @@ fix them instead.
 Add an OBJ or glTF model with `model`. It places every mesh of the file with its
 colors, textures, metals, and lamps. This needs the optional
 [Riggle](https://github.com/rbgfx/riggle) gem, version 0.2.0 or newer. Version 0.3.0
-or newer also reads STL and PLY files:
+or newer also reads STL and PLY files, and the next version of Riggle reads 3MF files:
 
 ~~~ruby
 SCENE = Caustics::Scene.build do

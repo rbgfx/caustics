@@ -650,6 +650,20 @@ RSpec.describe Caustics do
     expect { scene.model("duck.glb") }.to raise_error(Caustics::UnsupportedError, "Riggle is required to load models: cannot load such file -- riggle")
   end
 
+  it "turns the screen colors of PLY and OBJ models into light, as those of images" do
+    look = Struct.new(:base_color_factor, :base_color_texture, :emissive, :metallic, :roughness, :alpha_mode, keyword_init: true)
+    part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :colors, :material, keyword_init: true)
+    source = Struct.new(:world_primitives, :linear_colors)
+    corners = { mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2] }
+    parts = [part.new(**corners, colors: [[0.5, 1, 0, 1]] * 3), part.new(**corners, material: look.new(base_color_factor: [0.5, 0.1, 1, 1], emissive: [0, 0, 0]))]
+    results = [false, true, nil].map do |linear|
+      painted, plain = Caustics::Scene.new.model(source.new(parts, linear))
+      [painted.colors.first.to_a, plain.material.color.to_a]
+    end
+    expect(results.first).to match([[0.25, 1, 0], [0.25, be_within(1e-12).of(0.01), 1]])
+    expect(results.drop(1)).to eq([[[0.5, 1, 0], [0.5, 0.1, 1]]] * 2)
+  end
+
   it "scales, turns, and moves a model" do
     part = Struct.new(:mode, :positions, :indices, :normals, :uvs, :material, keyword_init: true)
     source = Struct.new(:world_primitives).new([part.new(mode: :triangles, positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [0, 1, 2], normals: [[0, 0, 1]] * 3)])

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Show the colors of PLY, OBJ, and 3MF models as they are in the file, with the next version of Riggle. They were too bright.
+
 ## [0.11.0] - 2026-12-30
 
 - Hide distant things in fog with `fog "#d7dee4", visibility: 14`, in all engines.

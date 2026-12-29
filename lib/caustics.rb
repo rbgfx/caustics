@@ -880,10 +880,12 @@ module Caustics
       source = load_model(source) if source.is_a?(String) || source.respond_to?(:to_path)
       raise UnsupportedError, "models require a Riggle version with Scene#world_primitives" unless source.respond_to?(:world_primitives)
 
-      looks = Hash.new { |cache, key| cache[key] = model_look(key) }.compare_by_identity
+      # Files other than glTF hold colors as screens show them. Riggle before 0.11.0 does not tell.
+      light = optional(source, :linear_colors) == false ? ->(color) { color.map { |channel| channel**2 } } : :itself.to_proc
+      looks = Hash.new { |cache, key| cache[key] = model_look(key, light) }.compare_by_identity
       turn = rotation_by(rotation)
       source.world_primitives.select { |primitive| primitive.mode == :triangles }.flat_map do |primitive|
-        look = material ? { material: material } : { colors: optional(primitive, :colors), **looks[primitive.material] }
+        look = material ? { material: material } : { colors: optional(primitive, :colors)&.map { |color| color && light.call(color.to_a.first(3)) }, **looks[primitive.material] }
         look = look.except(:normal_map) unless primitive.uvs
         mesh(positions: primitive.positions.map { |point| turn.call(point) * scale + position }, indices: primitive.indices,
              normals: primitive.normals&.map { |normal| normal && turn.call(normal) }, uvs: primitive.uvs, **look)
@@ -980,11 +982,11 @@ module Caustics
     end
 
     # Returns the material and the opacity of a Riggle material. Riggle 0.2.0 lacks some of its values.
-    def model_look(source)
+    def model_look(source, light)
       return { material: lambertian } unless source
 
       image, metal_map, glow = %i[base_color_texture metallic_roughness_texture emissive_texture].map { |name| model_image(optional(source, name)) }
-      factor = source.base_color_factor.first(3)
+      factor = light.call(source.base_color_factor.first(3))
       color = image ? ImageTexture.new(image: image, tint: vec(factor)) : vec(factor)
       { material: model_material(source, color, metal_map, glow), opacity: model_opacity(source, image), normal_map: model_relief(source) }
     end
