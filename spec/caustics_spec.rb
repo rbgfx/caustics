@@ -1391,6 +1391,38 @@ RSpec.describe Caustics do
       end
     end
 
+    it "aims at suns anywhere in a panorama with more than 256 columns and rows with the shader engine" do
+      # A single sun has all 65536 choices, which need three bytes.
+      [[[400, 280]], [[400, 280], [3, 290], [300, 200]], [[256, 40]]].each do |suns|
+        panorama = Tessel::Image.new(512, 300, fill: [0, 0, 0, 255])
+        suns.each { |x, y| panorama[x, y] = [255, 255, 255, 255] }
+        side = suns[0][1] < 150 ? 1 : -1
+        scene = Caustics::Scene.build do
+          camera from: [0, side * 3, 0.1], to: [0, 0, 0], fov: 30
+          background image_texture(panorama, tint: [5000, 5000, 5000])
+          plane point: [0, 0, 0], normal: [0, 1, 0], material: lambertian([0.9, 0.9, 0.9])
+        end
+        ruby, shader = %i[ruby rlsl_c].map do |engine|
+          image = Caustics.render(scene, width: 8, height: 8, spp: 16, max_depth: 2, engine: engine)
+          Array.new(64) { |pixel| (image[pixel % 8, pixel / 8][0] / 255.0)**2 }.sum / 64
+        end
+        expect(ruby).to be > 0.03
+        expect(shader).to be_within(ruby * 0.06).of(ruby)
+      end
+    end
+
+    it "shows the outermost rows of a panorama straight up and down with the shader engine" do
+      rows = Tessel::Image.from_rgba(1, 3, [255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255].pack("C*"))
+      seen = [1, -1].map do |height|
+        scene = Caustics::Scene.build do
+          camera from: [0, 0, 0], to: [0, height, 0], fov: 0.0001
+          background image_texture(rows)
+        end
+        Caustics.render(scene, width: 1, height: 1, spp: 1, engine: :rlsl_c)[0, 0]
+      end
+      expect(seen).to eq([[255, 0, 0, 255], [0, 255, 0, 255]])
+    end
+
     it "leaves an even panorama to chance" do
       texture = ->(image) { Caustics::ImageTexture.new(image: image) }
 
@@ -1559,6 +1591,8 @@ RSpec.describe Caustics do
     described_class.preview(scene, width: 4, height: 3, spp: 8, engine: :rlsl_c, workers: 2)
 
     expect(described_class).to have_received(:render).with(scene, hash_including(engine: :rlsl_c, workers: 2, spp: 1)).exactly(3).times
+    # Every sample has other random numbers.
+    [42, 43, 44].each { |seed| expect(described_class).to have_received(:render).with(scene, hash_including(seed: seed)).once }
     expect(shown.map(&:bytesize)).to eq([48] * 3)
   end
 
@@ -1598,7 +1632,7 @@ RSpec.describe Caustics do
   it "turns the camera with the arrow keys of a preview" do
     window = Object.new
     shown = 0
-    keys = [[], [:left], %i[up up], []]
+    keys = [%i[right], %i[left left left], %i[up up up], %i[down]]
     window.define_singleton_method(:should_close?) { shown == 4 }
     window.define_singleton_method(:poll_events_raw) { keys.shift.map { |key| { type: :key_press, key: key } } }
     window.define_singleton_method(:set_pixels) { |_| shown += 1 }
@@ -1606,7 +1640,7 @@ RSpec.describe Caustics do
     stub_const("RBGL::GUI::Window", Class.new { define_singleton_method(:new) { |**| window } })
     allow(described_class).to receive(:require).with("rbgl")
     scene = Caustics::Scene.build { sphere center: [0, 0, 0], radius: 1, material: lambertian([1, 1, 1]) }
-    expected = scene.camera.around(-10).raised(20).origin.to_a
+    expected = scene.camera.around(-20).raised(20).origin.to_a
 
     # Each turn starts again with one sample, so the limit of two samples is not reached.
     described_class.preview(scene, width: 4, height: 3, spp: 2)
@@ -1644,6 +1678,7 @@ RSpec.describe Caustics do
 
       expect(turns([], [], [], [plus], [], [equal], [], [], spp: 2)).to eq([1, 2, 2, 3, 3, 4, 4, 4])
       expect(turns([minus, minus, minus], [], [plus], [], [], spp: 3)).to eq([1, 1, 2, 2, 2])
+      expect(turns([minus], [], [], [], spp: 3)).to eq([1, 2, 2, 2])
       # Windows on Linux report only the names of keys.
       expect(turns([], [:minus], [:equal], [], spp: 2)).to eq([1, 1, 2, 2])
       expect(turns([], [:keypad_minus], [:keypad_plus], [], spp: 2)).to eq([1, 1, 2, 2])

@@ -86,6 +86,22 @@ RSpec.describe "Limits of Caustics" do
     expect(render.call(denoise: true, spp: 2).bytes.bytesize).to eq(4)
   end
 
+  it "counts the objects that a shader tests one by one" do
+    # More than 32 triangles are found in a tree, except for those that emit light.
+    build = lambda do |spheres:, lamps:|
+      Caustics::Scene.build do
+        spheres.times { |x| sphere center: [x, 0, 0], radius: 0.4, material: lambertian }
+        40.times { |x| triangle a: [x, 0, 0], b: [x + 1, 0, 0], c: [x, 1, 0], material: x < lamps ? diffuse_light([1, 1, 1]) : lambertian }
+      end
+    end
+    sources = ->(**counts) { Caustics::Engines::ShaderCodegen.sources(build.call(**counts), max_objects: 5) }
+    expect { sources.call(spheres: 5, lamps: 0) }.not_to raise_error
+    expect { sources.call(spheres: 3, lamps: 2) }.not_to raise_error
+    [{ spheres: 6, lamps: 0 }, { spheres: 3, lamps: 3 }, { spheres: 0, lamps: 6 }].each do |counts|
+      expect { sources.call(**counts) }.to raise_error(ArgumentError, "shader engine supports at most 5 spheres, planes, and triangles that emit light")
+    end
+  end
+
   it "measures how long each engine takes" do
     times = Caustics.benchmark(scene, engines: %i[ruby rlsl_c], width: 2, height: 1)
     expect(times.keys).to eq(%i[ruby rlsl_c])
